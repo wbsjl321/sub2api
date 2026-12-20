@@ -879,7 +879,7 @@ func (s *SettingService) loadCachedGitHubReleaseHistory(ctx context.Context) []R
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseChangelogGitHubTimeout)
 		defer cancel()
 
-		rawReleases, err := s.githubReleaseClient.FetchRecentReleases(fetchCtx, githubRepo, releaseChangelogGitHubFetchLimit)
+		rawReleases, err := s.githubReleaseClient.FetchRecentReleases(fetchCtx, updateGitHubRepo(), releaseChangelogGitHubFetchLimit)
 		if err != nil {
 			var stale []ReleaseChangelogEntry
 			if cached, ok := s.releaseChangelogHistoryCache.Load().(*cachedReleaseChangelogHistory); ok && cached != nil {

@@ -10,6 +10,11 @@ import {
   resolveHttpBaseUrl,
   resolveInfiniteCanvasBaseUrl,
   selectSmartRoutingGroupIds,
+  normalizeWorkbenchEmbedPath,
+  resolveWorkbenchEmbedUrl,
+  parseWorkbenchEmbedChildMessage,
+  WORKBENCH_EMBED_READY_MESSAGE,
+  WORKBENCH_EMBED_NEED_TICKET_MESSAGE,
 } from '../infiniteCanvas'
 
 describe('selectSmartRoutingGroupIds', () => {
@@ -136,5 +141,32 @@ describe('probeInfiniteCanvasAvailability', () => {
     await expect(probeInfiniteCanvasAvailability('/canvas/', okFetch as unknown as typeof fetch)).resolves.toBe('available')
     await expect(probeInfiniteCanvasAvailability('/canvas/', disallowHeadFetch as unknown as typeof fetch)).resolves.toBe('available')
     await expect(probeInfiniteCanvasAvailability('/canvas/', errorFetch as unknown as typeof fetch)).resolves.toBe('available')
+  })
+})
+
+describe('workbench embed helpers (Sub2API account + balance mode)', () => {
+  it('normalizes the iframe path to an in-site absolute path, falling back to /aib', () => {
+    expect(normalizeWorkbenchEmbedPath('/aib')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/workbench/v2')).toBe('/workbench/v2')
+    // 站外地址、协议相对地址、带协议/空白/引号 -> 一律回落默认值（不能把 ticket 送出去）。
+    expect(normalizeWorkbenchEmbedPath('https://evil.example/x')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('//evil.example/x')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/aib?x=1')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/aib#frag')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/a b')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/a"b')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('')).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath(undefined)).toBe('/aib')
+    expect(normalizeWorkbenchEmbedPath('/' + 'x'.repeat(250))).toBe('/aib')
+    expect(resolveWorkbenchEmbedUrl('/aib')).toBe('/aib')
+  })
+
+  it('parses only the two child messages; everything else is ignored', () => {
+    expect(parseWorkbenchEmbedChildMessage({ type: WORKBENCH_EMBED_READY_MESSAGE })).toBe('ready')
+    expect(parseWorkbenchEmbedChildMessage({ type: WORKBENCH_EMBED_NEED_TICKET_MESSAGE })).toBe('need-ticket')
+    expect(parseWorkbenchEmbedChildMessage({ type: 'workbench-embed:ticket' })).toBeNull()
+    expect(parseWorkbenchEmbedChildMessage('workbench-embed:ready')).toBeNull()
+    expect(parseWorkbenchEmbedChildMessage(null)).toBeNull()
+    expect(parseWorkbenchEmbedChildMessage({ type: 123 })).toBeNull()
   })
 })

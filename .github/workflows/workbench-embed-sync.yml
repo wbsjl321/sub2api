@@ -24,20 +24,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Save patch
-        run: cp workbench-embed.patch /tmp/workbench-embed.patch
-
-      - name: Fetch upstream main
+      - name: Create workbench-embed from main
         run: |
-          git remote add upstream https://github.com/kiss-kedaya/sub2api.git
-          git fetch upstream main
-
-      - name: Create workbench-embed from upstream + patch
-        run: |
-          git checkout -B workbench-embed FETCH_HEAD
-          git apply --3way /tmp/workbench-embed.patch
-          git add -A
-          git -c user.name=wbsjl321 -c user.email=wbsjl321@users.noreply.github.com commit -m "chore: apply AI Workbench embed patch"
+          # The embed patch is already applied on main (main is the single
+          # deployment source that auto-upstream.yml builds from). Rebuild
+          # workbench-embed from main so the branch and release binaries
+          # also include every main commit.
+          git checkout -B workbench-embed origin/main
 
       - name: Set up Go
         uses: actions/setup-go@v5

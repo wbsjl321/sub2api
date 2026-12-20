@@ -127,7 +127,9 @@
         <div v-else class="canvas-embed-shell">
           <iframe
             v-if="embedUrl"
+            ref="iframeRef"
             :src="embedUrl"
+            :data-embed-mode="embedMode"
             class="canvas-embed-frame"
             allow="clipboard-read; clipboard-write; fullscreen"
             :title="t('infiniteCanvas.title')"
@@ -146,15 +148,18 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import KeyFactorVerification from '@/components/keys/KeyFactorVerification.vue'
 import { needsKeyVerification } from '@/utils/apiKeyVerification'
-import { keysAPI } from '@/api'
+import { keysAPI, getWorkbenchEmbedConfig, createWorkbenchEmbedTicket } from '@/api'
 import { useAppStore, useAuthStore } from '@/stores'
 import type { ApiKeyVerificationFactors, ApiKeyVerificationPayload } from '@/types'
 import { detectTheme } from '@/utils/embedded-url'
 import {
+  WORKBENCH_EMBED_TICKET_MESSAGE,
   buildInfiniteCanvasImportUrl,
+  parseWorkbenchEmbedChildMessage,
   probeInfiniteCanvasAvailability,
   resolveHttpBaseUrl,
   resolveInfiniteCanvasBaseUrl,
+  resolveWorkbenchEmbedUrl,
 } from '@/utils/infiniteCanvas'
 import {
   InfiniteCanvasSetupError,
@@ -179,6 +184,13 @@ const factorsLoading = ref(false)
 const verifyError = ref('')
 const verificationRef = ref<InstanceType<typeof KeyFactorVerification> | null>(null)
 const embedUrl = ref('')
+const iframeRef = ref<HTMLIFrameElement | null>(null)
+// 'canvas' = 旧的 /canvas/ 独立画布（默认）；'workbench' = 整站 AI Workbench 嵌入（服务端开关）。
+const embedMode = ref<'canvas' | 'workbench'>('canvas')
+// 交接用：钥匙明文只在内存里留一份（用于子页面 ticket 过期时重换），不落 localStorage。
+let embedSession: { keyId: number; apiKey: string } | null = null
+let embedTicket = ''
+let embedTicketExpiresIn = 0
 let disposed = false
 
 // 账号没有任何可用因子时服务端显式放行，这里不展示校验步骤。
@@ -221,6 +233,48 @@ async function loadFactors(): Promise<boolean> {
   }
 }
 
+// ==================== 整站嵌入（AI Workbench）交接 ====================
+// 只有同源、且确实是本页 iframe 发来的消息才处理；ticket 不进 URL / localStorage。
+
+function postEmbedTicket(): void {
+  const win = iframeRef.value?.contentWindow
+  if (!win || !embedTicket) return
+  win.postMessage(
+    { type: WORKBENCH_EMBED_TICKET_MESSAGE, ticket: embedTicket, expiresIn: embedTicketExpiresIn },
+    window.location.origin,
+  )
+}
+
+async function refreshEmbedTicket(): Promise<void> {
+  if (!embedSession) {
+    // 内存里没有钥匙明文（例如刷新后）：重走一遍正常流程（会按需弹身份校验 / 轮换确认）。
+    await prepareSession()
+    return
+  }
+  try {
+    const issued = await createWorkbenchEmbedTicket(embedSession.keyId, embedSession.apiKey)
+    embedTicket = issued.ticket
+    embedTicketExpiresIn = issued.expiresIn
+    postEmbedTicket()
+  } catch {
+    // ticket 换不出来：让用户走一次「重试」，不要静默留着已过期的交接态。
+    if (!disposed) errorCode.value = 'request-failed'
+  }
+}
+
+function onWorkbenchEmbedMessage(event: MessageEvent): void {
+  // 只认同源、且 source 正好是本页 iframe 的消息。
+  if (event.origin !== window.location.origin) return
+  const frame = iframeRef.value
+  if (!frame || event.source !== frame.contentWindow) return
+  const type = parseWorkbenchEmbedChildMessage(event.data)
+  if (type === 'ready') {
+    postEmbedTicket()
+  } else if (type === 'need-ticket') {
+    void refreshEmbedTicket()
+  }
+}
+
 // allowRotate 只会在用户点了「轮换并进入画布」时为 true；进入页面/刷新页面永远是 false。
 // verification 只在本次调用里使用，不保存、不写日志。
 async function prepareSession(createIfMissing = false, allowRotate = false, verification?: ApiKeyVerificationPayload) {
@@ -236,9 +290,14 @@ async function prepareSession(createIfMissing = false, allowRotate = false, veri
     if (disposed) return
     const pageOrigin = window.location.origin
     const canvasBaseUrl = resolveInfiniteCanvasBaseUrl(pageOrigin)
+    // 服务端开关（默认关闭）：启用时这个页面是「整站 AI Workbench」的账号交接壳，
+    // 不再探测 /canvas/ 也不再拼 apiKey 查询串；关闭时下面原逻辑一字不改。
+    const embedConfig = await getWorkbenchEmbedConfig()
+    if (disposed) return
+    const workbenchEmbed = embedConfig?.enabled === true
     // Only probe on initial entry / retry; confirmed create/rotate actions already
     // passed the availability check on mount and should proceed immediately.
-    if (!createIfMissing && !allowRotate) {
+    if (!workbenchEmbed && !createIfMissing && !allowRotate) {
       const availability = await probeInfiniteCanvasAvailability(canvasBaseUrl)
       if (disposed) return
       if (availability === 'not-installed') {
@@ -252,15 +311,29 @@ async function prepareSession(createIfMissing = false, allowRotate = false, veri
       ...(verification ? { verification } : {}),
     })
     if (disposed) return
-    const openaiBaseUrl = resolveHttpBaseUrl(pageOrigin)
-    embedUrl.value = buildInfiniteCanvasImportUrl({
-      canvasBaseUrl,
-      apiKey: session.apiKey,
-      openaiBaseUrl,
-      pageOrigin,
-      theme: detectTheme(),
-      lang: canvasLang(String(locale.value || '')),
-    })
+    if (workbenchEmbed) {
+      // 钥匙创建/校验流程照旧（拿到 keyId + 明文）；只把「怎么给画布用」换成一次性 ticket。
+      embedMode.value = 'workbench'
+      embedSession = { keyId: session.keyId, apiKey: session.apiKey }
+      const issued = await createWorkbenchEmbedTicket(session.keyId, session.apiKey)
+      if (disposed) return
+      embedTicket = issued.ticket
+      embedTicketExpiresIn = issued.expiresIn
+      embedUrl.value = resolveWorkbenchEmbedUrl(embedConfig.appPath)
+    } else {
+      embedMode.value = 'canvas'
+      embedSession = null
+      embedTicket = ''
+      const openaiBaseUrl = resolveHttpBaseUrl(pageOrigin)
+      embedUrl.value = buildInfiniteCanvasImportUrl({
+        canvasBaseUrl,
+        apiKey: session.apiKey,
+        openaiBaseUrl,
+        pageOrigin,
+        theme: detectTheme(),
+        lang: canvasLang(String(locale.value || '')),
+      })
+    }
     rotationTarget.value = null
     verifyError.value = ''
     if (session.created) {
@@ -317,10 +390,14 @@ async function submitPending() {
 }
 
 onMounted(() => {
+  window.addEventListener('message', onWorkbenchEmbedMessage)
   void prepareSession()
 })
 
-onUnmounted(() => { disposed = true })
+onUnmounted(() => {
+  disposed = true
+  window.removeEventListener('message', onWorkbenchEmbedMessage)
+})
 </script>
 
 <style scoped>
