@@ -1,0 +1,1539 @@
+diff --git a/backend/internal/handler/user_handler.go b/backend/internal/handler/user_handler.go
+index 478f6de..bc57e73 100644
+--- a/backend/internal/handler/user_handler.go
++++ b/backend/internal/handler/user_handler.go
+@@ -50,6 +50,15 @@ func NewUserHandler(
+ 	}
+ }
+ 
++// UserService 暴露底层用户服务给同进程的其它 handler（如 workbench embed 的交接端点），
++// 避免为了一个只读查询再把 UserService 作为新参数穿过 wire/Handlers 结构。
++func (h *UserHandler) UserService() *service.UserService {
++	if h == nil {
++		return nil
++	}
++	return h.userService
++}
++
+ // SetTotpService 注入 5 分钟 2FA 凭证门控所需的 TOTP 服务。
+ func (h *UserHandler) SetTotpService(totpService *service.TotpService) {
+ 	if h == nil {
+diff --git a/backend/internal/handler/workbench_embed.go b/backend/internal/handler/workbench_embed.go
+new file mode 100644
+index 0000000..6e0cf3a
+--- /dev/null
++++ b/backend/internal/handler/workbench_embed.go
+@@ -0,0 +1,518 @@
++package handler
++
++import (
++	"context"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/rand"
++	"crypto/sha256"
++	"crypto/subtle"
++	"encoding/base64"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"os"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
++	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
++	"github.com/Wei-Shaw/sub2api/internal/service"
++
++	"github.com/gin-gonic/gin"
++	"github.com/redis/go-redis/v9"
++)
++
++// WorkbenchEmbedHandler 让「AI Workbench」（独立部署的 ai-image-workbench 整站）
++// 以 Sub2API 的账号与余额运行时的账号交接：
++//
++//	① 创建 ticket（浏览器，JWT）：页面已把用户的专用 API Key 明文拿到手里（创建/轮换回执），
++//	   把 key_id + api_key 交来；这里校验这把 key 确实属于当前登录用户且可用，
++//	   把 {userID, keyID, apiKey} 加密封进一次性 ticket（TTL 30s，单次消费）。
++//	② 兑换（服务间）：AI Workbench 后端带 X-Embed-Secret 来兑换 ticket，拿回
++//	   {userId, username, apiKey, keyId, balance}，之后所有 /v1 调用都用这把用户 key。
++//
++// 安全约束：
++//   - ticket 只随机、不透明；不进 URL、不进日志；网关/反代访问日志里也看不到 key 明文。
++//   - apiKey 在存储里是 AES-256-GCM 密文，密钥由 WORKBENCH_EMBED_SECRET 派生（不落库）。
++//   - 未配置 WORKBENCH_EMBED_SECRET（或显式关闭）时，三个端点一律 404，默认关闭。
++//   - X-Embed-Secret 用常量时间比较；兑换端点带按 IP 的固定窗口限流。
++//   - JWT 只用于创建 ticket 这一步（走标准 jwtAuth 中间件，浏览器同源调用，不跨 IP/UA）。
++//     服务端从不用用户 JWT 调其它接口（避免 Sub2API 的会话 IP/UA 指纹绑定）。
++const (
++	workbenchEmbedSecretHeader = "X-Embed-Secret"
++	workbenchEmbedMaxBodyBytes = 8 << 10
++	workbenchEmbedTicketBytes  = 32
++	workbenchEmbedDefaultTTL   = 30 * time.Second
++	workbenchEmbedMinTTL       = 5 * time.Second
++	workbenchEmbedMaxTTL       = 120 * time.Second
++	workbenchEmbedKeyPrefix    = "wbembed:ticket:"
++	workbenchEmbedDefaultPath  = "/aib"
++	workbenchEmbedMinSecretLen = 16
++	// 兑换端点按 IP 的限流：每分钟 120 次，足够正常交接（一个用户一次登录一次兑换）。
++	workbenchEmbedExchangeLimit  = 120
++	workbenchEmbedExchangeWindow = time.Minute
++)
++
++// workbenchEmbedTicketPayload 是 ticket 里面唯一的内容（整体加密）。
++type workbenchEmbedTicketPayload struct {
++	UserID    int64  `json:"u"`
++	KeyID     int64  `json:"k"`
++	APIKey    string `json:"a"`
++	ExpiresAt int64  `json:"e"`
++}
++
++type workbenchEmbedTicketRequest struct {
++	KeyID  int64  `json:"key_id"`
++	APIKey string `json:"api_key"`
++}
++
++type workbenchEmbedExchangeRequest struct {
++	Ticket string `json:"ticket"`
++}
++
++// WorkbenchEmbedHandler 见文件头注释。
++type WorkbenchEmbedHandler struct {
++	apiKeys *service.APIKeyService
++	users   *service.UserService
++	redis   *redis.Client
++	memory  *workbenchMemoryTickets
++	limiter *workbenchFixedWindowLimiter
++}
++
++// NewWorkbenchEmbedHandler 构造交接处理器。redisClient 为 nil 时退化为单进程内存票据
++// （只适合单实例；多实例/生产必须配 Redis，否则 ticket 跨实例无法兑换）。
++func NewWorkbenchEmbedHandler(apiKeys *service.APIKeyService, users *service.UserService, redisClient *redis.Client) *WorkbenchEmbedHandler {
++	return &WorkbenchEmbedHandler{
++		apiKeys: apiKeys,
++		users:   users,
++		redis:   redisClient,
++		memory:  newWorkbenchMemoryTickets(),
++		limiter: newWorkbenchFixedWindowLimiter(),
++	}
++}
++
++// workbenchEmbedSecret 返回共享密钥；空或过短（<16）一律按「未启用」处理。
++func workbenchEmbedSecret() string {
++	secret := strings.TrimSpace(os.Getenv("WORKBENCH_EMBED_SECRET"))
++	if len(secret) < workbenchEmbedMinSecretLen {
++		return ""
++	}
++	return secret
++}
++
++// workbenchEmbedEnabled 默认关闭：有足够长的 secret 且没被显式关掉才算开。
++func workbenchEmbedEnabled() bool {
++	if workbenchEmbedSecret() == "" {
++		return false
++	}
++	switch strings.ToLower(strings.TrimSpace(os.Getenv("WORKBENCH_EMBED_ENABLED"))) {
++	case "0", "false", "off", "no":
++		return false
++	}
++	return true
++}
++
++// workbenchEmbedAppPath 是 iframe 指向的站内路径（同源、以 / 开头的绝对路径）。
++func workbenchEmbedAppPath() string {
++	raw := strings.TrimSpace(os.Getenv("WORKBENCH_EMBED_APP_PATH"))
++	if raw == "" {
++		return workbenchEmbedDefaultPath
++	}
++	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.Contains(raw, "://") ||
++		strings.Contains(raw, "\\") || strings.ContainsAny(raw, "\r\n\t \"'") {
++		return workbenchEmbedDefaultPath
++	}
++	if len(raw) > 200 {
++		return workbenchEmbedDefaultPath
++	}
++	return raw
++}
++
++func workbenchEmbedTicketTTL() time.Duration {
++	raw := strings.TrimSpace(os.Getenv("WORKBENCH_EMBED_TICKET_TTL_SECONDS"))
++	if raw == "" {
++		return workbenchEmbedDefaultTTL
++	}
++	seconds, err := strconv.Atoi(raw)
++	if err != nil || seconds <= 0 {
++		return workbenchEmbedDefaultTTL
++	}
++	ttl := time.Duration(seconds) * time.Second
++	if ttl < workbenchEmbedMinTTL {
++		return workbenchEmbedMinTTL
++	}
++	if ttl > workbenchEmbedMaxTTL {
++		return workbenchEmbedMaxTTL
++	}
++	return ttl
++}
++
++// ==================== 票据加解密 ====================
++
++func workbenchEmbedSealKey(secret string) []byte {
++	sum := sha256.Sum256([]byte("sub2api-workbench-embed-ticket-v1:" + secret))
++	return sum[:]
++}
++
++func sealWorkbenchEmbedTicket(payload workbenchEmbedTicketPayload, secret string) (string, error) {
++	raw, err := json.Marshal(payload)
++	if err != nil {
++		return "", err
++	}
++	block, err := aes.NewCipher(workbenchEmbedSealKey(secret))
++	if err != nil {
++		return "", err
++	}
++	gcm, err := cipher.NewGCM(block)
++	if err != nil {
++		return "", err
++	}
++	nonce := make([]byte, gcm.NonceSize())
++	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
++		return "", err
++	}
++	sealed := gcm.Seal(nonce, nonce, raw, nil)
++	return base64.RawURLEncoding.EncodeToString(sealed), nil
++}
++
++func openWorkbenchEmbedTicket(ciphertext, secret string) (workbenchEmbedTicketPayload, error) {
++	var payload workbenchEmbedTicketPayload
++	raw, err := base64.RawURLEncoding.DecodeString(ciphertext)
++	if err != nil {
++		return payload, err
++	}
++	block, err := aes.NewCipher(workbenchEmbedSealKey(secret))
++	if err != nil {
++		return payload, err
++	}
++	gcm, err := cipher.NewGCM(block)
++	if err != nil {
++		return payload, err
++	}
++	if len(raw) < gcm.NonceSize() {
++		return payload, errors.New("ticket too short")
++	}
++	nonce, sealed := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
++	plain, err := gcm.Open(nil, nonce, sealed, nil)
++	if err != nil {
++		return payload, err
++	}
++	if err := json.Unmarshal(plain, &payload); err != nil {
++		return payload, err
++	}
++	if payload.UserID <= 0 || payload.KeyID <= 0 || payload.APIKey == "" {
++		return payload, errors.New("ticket payload incomplete")
++	}
++	return payload, nil
++}
++
++func newWorkbenchEmbedTicket() (string, error) {
++	buf := make([]byte, workbenchEmbedTicketBytes)
++	if _, err := io.ReadFull(rand.Reader, buf); err != nil {
++		return "", err
++	}
++	return base64.RawURLEncoding.EncodeToString(buf), nil
++}
++
++// ==================== 票据存储（Redis 优先 / 内存兜底） ====================
++
++func workbenchEmbedRedisKey(ticket string) string {
++	sum := sha256.Sum256([]byte("wb-ticket:" + ticket))
++	return workbenchEmbedKeyPrefix + hex.EncodeToString(sum[:])
++}
++
++func (h *WorkbenchEmbedHandler) storeTicket(ctx context.Context, ticket, ciphertext string, ttl time.Duration) error {
++	key := workbenchEmbedRedisKey(ticket)
++	if h.redis != nil {
++		return h.redis.Set(ctx, key, ciphertext, ttl).Err()
++	}
++	h.memory.put(key, ciphertext, ttl)
++	return nil
++}
++
++// consumeTicket 原子地读出并删除（一次性）。返回 (密文, 是否命中, 错误)。
++func (h *WorkbenchEmbedHandler) consumeTicket(ctx context.Context, ticket string) (string, bool, error) {
++	key := workbenchEmbedRedisKey(ticket)
++	if h.redis != nil {
++		val, err := h.redis.GetDel(ctx, key).Result()
++		if errors.Is(err, redis.Nil) {
++			return "", false, nil
++		}
++		if err != nil {
++			return "", false, err
++		}
++		return val, true, nil
++	}
++	return h.memory.take(key)
++}
++
++type workbenchMemoryTicket struct {
++	value     string
++	expiresAt time.Time
++}
++
++// workbenchMemoryTickets 是无 Redis 部署（单进程）时的兜底存储。
++// 有界：满了先清过期，仍满则拒绝新票据（不驱逐未过期票据，避免把别人的 ticket 挤掉）。
++type workbenchMemoryTickets struct {
++	mu    sync.Mutex
++	items map[string]workbenchMemoryTicket
++}
++
++const workbenchMemoryTicketLimit = 4096
++
++func newWorkbenchMemoryTickets() *workbenchMemoryTickets {
++	return &workbenchMemoryTickets{items: make(map[string]workbenchMemoryTicket)}
++}
++
++func (m *workbenchMemoryTickets) put(key, value string, ttl time.Duration) {
++	now := time.Now()
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if len(m.items) >= workbenchMemoryTicketLimit {
++		for k, item := range m.items {
++			if !item.expiresAt.After(now) {
++				delete(m.items, k)
++			}
++		}
++		if len(m.items) >= workbenchMemoryTicketLimit {
++			return
++		}
++	}
++	m.items[key] = workbenchMemoryTicket{value: value, expiresAt: now.Add(ttl)}
++}
++
++func (m *workbenchMemoryTickets) take(key string) (string, bool, error) {
++	now := time.Now()
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	item, ok := m.items[key]
++	if !ok {
++		return "", false, nil
++	}
++	delete(m.items, key)
++	if !item.expiresAt.After(now) {
++		return "", false, nil
++	}
++	return item.value, true, nil
++}
++
++// ==================== 按 IP 的固定窗口限流 ====================
++
++type workbenchFixedWindow struct {
++	count   int
++	resetAt time.Time
++}
++
++type workbenchFixedWindowLimiter struct {
++	mu      sync.Mutex
++	windows map[string]workbenchFixedWindow
++}
++
++const workbenchLimiterMaxKeys = 4096
++
++func newWorkbenchFixedWindowLimiter() *workbenchFixedWindowLimiter {
++	return &workbenchFixedWindowLimiter{windows: make(map[string]workbenchFixedWindow)}
++}
++
++// allow 返回是否放行，以及需等待的秒数（被限流时）。
++func (l *workbenchFixedWindowLimiter) allow(key string, limit int, window time.Duration, now time.Time) (bool, int) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	hit, ok := l.windows[key]
++	if !ok || !now.Before(hit.resetAt) {
++		if len(l.windows) >= workbenchLimiterMaxKeys {
++			for k, item := range l.windows {
++				if !now.Before(item.resetAt) {
++					delete(l.windows, k)
++				}
++			}
++		}
++		l.windows[key] = workbenchFixedWindow{count: 1, resetAt: now.Add(window)}
++		return true, 0
++	}
++	hit.count++
++	l.windows[key] = hit
++	if hit.count <= limit {
++		return true, 0
++	}
++	retry := int(hit.resetAt.Sub(now).Seconds())
++	if retry < 1 {
++		retry = 1
++	}
++	return false, retry
++}
++
++// ==================== HTTP 处理 ====================
++
++// Config 公开配置（无需登录）：前端据此决定是否走「嵌入 AI Workbench」分支。
++//
++//	GET /api/v1/embed/workbench/config
++func (h *WorkbenchEmbedHandler) Config(c *gin.Context) {
++	c.Header("Cache-Control", "no-store")
++	if !workbenchEmbedEnabled() {
++		response.Success(c, gin.H{"enabled": false})
++		return
++	}
++	response.Success(c, gin.H{
++		"enabled":            true,
++		"appPath":            workbenchEmbedAppPath(),
++		"ticketTtlSeconds":   int(workbenchEmbedTicketTTL() / time.Second),
++		"exchangeHeaderName": workbenchEmbedSecretHeader,
++	})
++}
++
++// CreateTicket 用当前登录用户的 JWT 创建一次性交接票据。
++//
++//	POST /api/v1/embed/workbench/ticket   （jwtAuth + 身份校验限流）
++//	body: {"key_id": 123, "api_key": "sk-..."}
++//	resp: {"ticket": "...", "expiresIn": 30}
++//
++// 请求体里带 key 明文：不进审计库、不进日志、不回显。
++func (h *WorkbenchEmbedHandler) CreateTicket(c *gin.Context) {
++	c.Header("Cache-Control", "no-store")
++	if !workbenchEmbedEnabled() {
++		response.Error(c, http.StatusNotFound, "workbench embed is not enabled")
++		return
++	}
++	// 请求体含用户 API key 明文：整体跳过审计（纵深防御，即使路由进了审计白名单）。
++	middleware2.SkipAudit(c)
++
++	if h.apiKeys == nil || h.users == nil {
++		response.Error(c, http.StatusServiceUnavailable, "workbench embed is unavailable")
++		return
++	}
++	subject, ok := middleware2.GetAuthSubjectFromContext(c)
++	if !ok || subject.UserID <= 0 {
++		response.Unauthorized(c, "User not authenticated")
++		return
++	}
++
++	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, workbenchEmbedMaxBodyBytes)
++	var req workbenchEmbedTicketRequest
++	if err := c.ShouldBindJSON(&req); err != nil {
++		response.BadRequest(c, "invalid request body")
++		return
++	}
++	apiKey := strings.TrimSpace(req.APIKey)
++	if req.KeyID <= 0 || apiKey == "" || len(apiKey) > service.MaxAPIKeyCredentialBytes {
++		response.BadRequest(c, "key_id and api_key are required")
++		return
++	}
++
++	ctx := c.Request.Context()
++	key, err := h.apiKeys.GetByKey(ctx, apiKey)
++	if err != nil || key == nil || key.ID != req.KeyID || key.UserID != subject.UserID {
++		// 不区分「不存在 / 不是你的 / 格式不对」：都不该给探测者额外信息。
++		response.BadRequest(c, "api key is not valid for this user")
++		return
++	}
++	if key.TeamID != nil {
++		response.BadRequest(c, "team api keys are not supported")
++		return
++	}
++	if !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
++		response.BadRequest(c, "api key is not active")
++		return
++	}
++
++	ttl := workbenchEmbedTicketTTL()
++	ticket, err := newWorkbenchEmbedTicket()
++	if err != nil {
++		response.Error(c, http.StatusInternalServerError, "failed to create ticket")
++		return
++	}
++	payload := workbenchEmbedTicketPayload{
++		UserID:    subject.UserID,
++		KeyID:     key.ID,
++		APIKey:    apiKey,
++		ExpiresAt: time.Now().Add(ttl).Unix(),
++	}
++	ciphertext, err := sealWorkbenchEmbedTicket(payload, workbenchEmbedSecret())
++	if err != nil {
++		response.Error(c, http.StatusInternalServerError, "failed to create ticket")
++		return
++	}
++	if err := h.storeTicket(ctx, ticket, ciphertext, ttl); err != nil {
++		response.Error(c, http.StatusServiceUnavailable, "ticket storage unavailable")
++		return
++	}
++	response.Success(c, gin.H{"ticket": ticket, "expiresIn": int(ttl / time.Second)})
++}
++
++// Exchange 服务间兑换票据。只接受带正确 X-Embed-Secret 的调用（AI Workbench 后端）。
++//
++//	POST /api/v1/embed/workbench/exchange   （无 JWT；X-Embed-Secret）
++//	body: {"ticket": "..."}
++//	resp: {"userId": 1, "username": "u", "apiKey": "sk-...", "keyId": 123, "balance": 12.34}
++func (h *WorkbenchEmbedHandler) Exchange(c *gin.Context) {
++	c.Header("Cache-Control", "no-store")
++	if !workbenchEmbedEnabled() {
++		response.Error(c, http.StatusNotFound, "workbench embed is not enabled")
++		return
++	}
++	middleware2.SkipAudit(c)
++
++	secret := workbenchEmbedSecret()
++	provided := c.GetHeader(workbenchEmbedSecretHeader)
++	if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
++		response.Error(c, http.StatusUnauthorized, "invalid embed secret")
++		return
++	}
++	if allowed, retry := h.limiter.allow("exchange:"+c.ClientIP(), workbenchEmbedExchangeLimit, workbenchEmbedExchangeWindow, time.Now()); !allowed {
++		c.Header("Retry-After", strconv.Itoa(retry))
++		response.Error(c, http.StatusTooManyRequests, "too many exchange requests")
++		return
++	}
++	if h.users == nil {
++		response.Error(c, http.StatusServiceUnavailable, "workbench embed is unavailable")
++		return
++	}
++
++	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, workbenchEmbedMaxBodyBytes)
++	var req workbenchEmbedExchangeRequest
++	if err := c.ShouldBindJSON(&req); err != nil {
++		response.BadRequest(c, "invalid request body")
++		return
++	}
++	ticket := strings.TrimSpace(req.Ticket)
++	if ticket == "" || len(ticket) > 512 {
++		response.BadRequest(c, "ticket is required")
++		return
++	}
++
++	ctx := c.Request.Context()
++	ciphertext, found, err := h.consumeTicket(ctx, ticket)
++	if err != nil {
++		response.Error(c, http.StatusServiceUnavailable, "ticket storage unavailable")
++		return
++	}
++	if !found {
++		// 票据不存在/已用过/已过期：统一一句话，不区分（不给重放探测线索）。
++		response.Error(c, http.StatusUnauthorized, "ticket is invalid or expired")
++		return
++	}
++	payload, err := openWorkbenchEmbedTicket(ciphertext, secret)
++	if err != nil || time.Now().Unix() > payload.ExpiresAt {
++		response.Error(c, http.StatusUnauthorized, "ticket is invalid or expired")
++		return
++	}
++
++	user, err := h.users.GetProfile(ctx, payload.UserID)
++	if err != nil || user == nil || !user.IsActive() {
++		response.Error(c, http.StatusForbidden, "user is not active")
++		return
++	}
++
++	response.Success(c, gin.H{
++		"userId":   user.ID,
++		"username": user.Username,
++		"apiKey":   payload.APIKey,
++		"keyId":    payload.KeyID,
++		"balance":  user.Balance,
++	})
++}
+diff --git a/backend/internal/handler/workbench_embed_test.go b/backend/internal/handler/workbench_embed_test.go
+new file mode 100644
+index 0000000..d9a867b
+--- /dev/null
++++ b/backend/internal/handler/workbench_embed_test.go
+@@ -0,0 +1,351 @@
++//go:build unit
++
++package handler
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Wei-Shaw/sub2api/internal/config"
++	"github.com/Wei-Shaw/sub2api/internal/service"
++	"github.com/alicebob/miniredis/v2"
++	"github.com/gin-gonic/gin"
++	"github.com/redis/go-redis/v9"
++	"github.com/stretchr/testify/require"
++)
++
++const (
++	embedTestSecret = "test-embed-secret-0123456789abcdef"
++	embedTestAPIKey = "sk-workbench-embed-unit-test-key-0001"
++)
++
++type workbenchEmbedKeyRepo struct {
++	service.APIKeyRepository
++	byPlaintext map[string]*service.APIKey
++}
++
++func (r *workbenchEmbedKeyRepo) GetByKeyForAuth(_ context.Context, key string) (*service.APIKey, error) {
++	k, ok := r.byPlaintext[key]
++	if !ok {
++		return nil, service.ErrAPIKeyNotFound
++	}
++	cp := *k
++	return &cp, nil
++}
++
++type workbenchEmbedUserRepo struct {
++	service.UserRepository
++	users map[int64]*service.User
++}
++
++func (r *workbenchEmbedUserRepo) GetByID(_ context.Context, id int64) (*service.User, error) {
++	u, ok := r.users[id]
++	if !ok {
++		return nil, service.ErrUserNotFound
++	}
++	cp := *u
++	return &cp, nil
++}
++
++func (r *workbenchEmbedUserRepo) GetUserAvatar(_ context.Context, _ int64) (*service.UserAvatar, error) {
++	return nil, nil
++}
++
++func newWorkbenchEmbedTestRouter(t *testing.T, keys map[string]*service.APIKey, users map[int64]*service.User) (*gin.Engine, *WorkbenchEmbedHandler) {
++	t.Helper()
++	keyRepo := &workbenchEmbedKeyRepo{byPlaintext: keys}
++	userRepo := &workbenchEmbedUserRepo{users: users}
++	apiKeySvc := service.NewAPIKeyService(keyRepo, userRepo, nil, nil, nil, nil, &config.Config{})
++	userSvc := service.NewUserService(userRepo, nil, nil, nil)
++	h := NewWorkbenchEmbedHandler(apiKeySvc, userSvc, nil)
++
++	gin.SetMode(gin.TestMode)
++	router := gin.New()
++	router.GET("/config", h.Config)
++	router.POST("/exchange", h.Exchange)
++	router.POST("/ticket", withUserSubject(7), h.CreateTicket)
++	return router, h
++}
++
++func workbenchEmbedTestFixtures() (map[string]*service.APIKey, map[int64]*service.User) {
++	keys := map[string]*service.APIKey{
++		embedTestAPIKey: {
++			ID:     9001,
++			UserID: 7,
++			Key:    embedTestAPIKey,
++			Status: service.StatusActive,
++			Name:   "AI Workbench",
++			// 真实仓库的 GetByKeyForAuth 会连表把 User 填上；快照构建依赖它非空。
++			User: &service.User{ID: 7, Username: "alice", Status: service.StatusActive, Balance: 12.34},
++		},
++	}
++	users := map[int64]*service.User{
++		7: {ID: 7, Username: "alice", Status: service.StatusActive, Balance: 12.34},
++	}
++	return keys, users
++}
++
++func postJSON(router *gin.Engine, path, body string, headers map[string]string) *httptest.ResponseRecorder {
++	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
++	req.Header.Set("Content-Type", "application/json")
++	for k, v := range headers {
++		req.Header.Set(k, v)
++	}
++	w := httptest.NewRecorder()
++	router.ServeHTTP(w, req)
++	return w
++}
++
++func TestWorkbenchEmbedDisabledByDefault(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", "")
++	keys, users := workbenchEmbedTestFixtures()
++	router, _ := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	w := httptest.NewRecorder()
++	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/config", nil))
++	require.Equal(t, http.StatusOK, w.Code)
++	require.Contains(t, w.Body.String(), `"enabled":false`)
++
++	// 未配置 secret 时端点不存在（404），不暴露任何接口形状。
++	ticketBody := `{"key_id":9001,"api_key":"` + embedTestAPIKey + `"}`
++	require.Equal(t, http.StatusNotFound, postJSON(router, "/ticket", ticketBody, nil).Code)
++	exchangeBody := `{"ticket":"whatever"}`
++	require.Equal(t, http.StatusNotFound, postJSON(router, "/exchange", exchangeBody, map[string]string{"X-Embed-Secret": embedTestSecret}).Code)
++}
++
++func TestWorkbenchEmbedConfigEnabled(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", embedTestSecret)
++	t.Setenv("WORKBENCH_EMBED_APP_PATH", "")
++	keys, users := workbenchEmbedTestFixtures()
++	router, _ := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	w := httptest.NewRecorder()
++	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/config", nil))
++	require.Equal(t, http.StatusOK, w.Code)
++	var body struct {
++		Data struct {
++			Enabled            bool   `json:"enabled"`
++			AppPath            string `json:"appPath"`
++			TicketTTLSeconds   int    `json:"ticketTtlSeconds"`
++			ExchangeHeaderName string `json:"exchangeHeaderName"`
++		} `json:"data"`
++	}
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
++	require.True(t, body.Data.Enabled)
++	require.Equal(t, "/aib", body.Data.AppPath)
++	require.Equal(t, 30, body.Data.TicketTTLSeconds)
++	require.Equal(t, "X-Embed-Secret", body.Data.ExchangeHeaderName)
++
++	// appPath 只接受站内绝对路径：外链/协议相对地址都回落默认值。
++	t.Setenv("WORKBENCH_EMBED_APP_PATH", "https://evil.example/aib")
++	require.Equal(t, "/aib", workbenchEmbedAppPath())
++	t.Setenv("WORKBENCH_EMBED_APP_PATH", "//evil.example/aib")
++	require.Equal(t, "/aib", workbenchEmbedAppPath())
++	t.Setenv("WORKBENCH_EMBED_APP_PATH", "/workbench")
++	require.Equal(t, "/workbench", workbenchEmbedAppPath())
++}
++
++func TestWorkbenchEmbedTicketAndExchangeRoundTrip(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", embedTestSecret)
++	keys, users := workbenchEmbedTestFixtures()
++	router, _ := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	ticketResp := postJSON(router, "/ticket", `{"key_id":9001,"api_key":"`+embedTestAPIKey+`"}`, nil)
++	require.Equal(t, http.StatusOK, ticketResp.Code, ticketResp.Body.String())
++	// 响应里绝不能回显 key 明文。
++	require.NotContains(t, ticketResp.Body.String(), embedTestAPIKey)
++	var parsed struct {
++		Data struct {
++			Ticket    string `json:"ticket"`
++			ExpiresIn int    `json:"expiresIn"`
++		} `json:"data"`
++	}
++	require.NoError(t, json.Unmarshal(ticketResp.Body.Bytes(), &parsed))
++	require.NotEmpty(t, parsed.Data.Ticket)
++	require.GreaterOrEqual(t, len(parsed.Data.Ticket), 32)
++	require.Equal(t, 30, parsed.Data.ExpiresIn)
++
++	exchangeBody := `{"ticket":"` + parsed.Data.Ticket + `"}`
++	// 缺 X-Embed-Secret / 错误 secret 都拒绝。
++	require.Equal(t, http.StatusUnauthorized, postJSON(router, "/exchange", exchangeBody, nil).Code)
++	require.Equal(t, http.StatusUnauthorized, postJSON(router, "/exchange", exchangeBody, map[string]string{"X-Embed-Secret": "wrong-secret-0123456789"}).Code)
++
++	okResp := postJSON(router, "/exchange", exchangeBody, map[string]string{"X-Embed-Secret": embedTestSecret})
++	require.Equal(t, http.StatusOK, okResp.Code, okResp.Body.String())
++	var exchanged struct {
++		Data struct {
++			UserID   int64   `json:"userId"`
++			Username string  `json:"username"`
++			APIKey   string  `json:"apiKey"`
++			KeyID    int64   `json:"keyId"`
++			Balance  float64 `json:"balance"`
++		} `json:"data"`
++	}
++	require.NoError(t, json.Unmarshal(okResp.Body.Bytes(), &exchanged))
++	require.Equal(t, int64(7), exchanged.Data.UserID)
++	require.Equal(t, "alice", exchanged.Data.Username)
++	require.Equal(t, embedTestAPIKey, exchanged.Data.APIKey)
++	require.Equal(t, int64(9001), exchanged.Data.KeyID)
++	require.InDelta(t, 12.34, exchanged.Data.Balance, 1e-9)
++
++	// 单次消费：同一 ticket 再兑一次必须失败。
++	again := postJSON(router, "/exchange", exchangeBody, map[string]string{"X-Embed-Secret": embedTestSecret})
++	require.Equal(t, http.StatusUnauthorized, again.Code)
++}
++
++func TestWorkbenchEmbedTicketRejectsForeignOrInactiveKey(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", embedTestSecret)
++	keys, users := workbenchEmbedTestFixtures()
++	otherUserKey := "sk-other-users-key-0002"
++	keys[otherUserKey] = &service.APIKey{ID: 9002, UserID: 8, Key: otherUserKey, Status: service.StatusActive}
++	disabledKey := "sk-disabled-key-0003"
++	keys[disabledKey] = &service.APIKey{ID: 9003, UserID: 7, Key: disabledKey, Status: service.StatusAPIKeyDisabled}
++	router, _ := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	// 别的用户的 key：即使拿到明文，也不能替别人建票。
++	require.Equal(t, http.StatusBadRequest, postJSON(router, "/ticket", `{"key_id":9002,"api_key":"`+otherUserKey+`"}`, nil).Code)
++	// key 属于自己但 key_id 对不上：拒。
++	require.Equal(t, http.StatusBadRequest, postJSON(router, "/ticket", `{"key_id":1234,"api_key":"`+embedTestAPIKey+`"}`, nil).Code)
++	// 停用/过期 key。
++	require.Equal(t, http.StatusBadRequest, postJSON(router, "/ticket", `{"key_id":9003,"api_key":"`+disabledKey+`"}`, nil).Code)
++	// 不存在的 key。
++	require.Equal(t, http.StatusBadRequest, postJSON(router, "/ticket", `{"key_id":9001,"api_key":"sk-does-not-exist"}`, nil).Code)
++	// 空 body / 缺字段。
++	require.Equal(t, http.StatusBadRequest, postJSON(router, "/ticket", `{}`, nil).Code)
++}
++
++func TestWorkbenchEmbedExpiredTicketRejected(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", embedTestSecret)
++	keys, users := workbenchEmbedTestFixtures()
++	router, h := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	// 造一张已过期的票据（绕过 TTL，直接塞进存储）：兑换必须拒。
++	ticket := "expired-ticket-0123456789abcdefghijklmnop"
++	ciphertext, err := sealWorkbenchEmbedTicket(workbenchEmbedTicketPayload{
++		UserID:    7,
++		KeyID:     9001,
++		APIKey:    embedTestAPIKey,
++		ExpiresAt: time.Now().Add(-time.Minute).Unix(),
++	}, embedTestSecret)
++	require.NoError(t, err)
++	require.NoError(t, h.storeTicket(context.Background(), ticket, ciphertext, time.Minute))
++
++	require.Equal(t, http.StatusUnauthorized, postJSON(router, "/exchange", `{"ticket":"`+ticket+`"}`, map[string]string{"X-Embed-Secret": embedTestSecret}).Code)
++	// 过期票据同样被消费掉了：再试还是 401。
++	require.Equal(t, http.StatusUnauthorized, postJSON(router, "/exchange", `{"ticket":"`+ticket+`"}`, map[string]string{"X-Embed-Secret": embedTestSecret}).Code)
++}
++
++func TestWorkbenchEmbedTicketIsEncryptedAtRest(t *testing.T) {
++	// ticket 存储里是密文：既不含 key 明文，也不含用户 id 等可读字段。
++	ciphertext, err := sealWorkbenchEmbedTicket(workbenchEmbedTicketPayload{
++		UserID:    7,
++		KeyID:     9001,
++		APIKey:    embedTestAPIKey,
++		ExpiresAt: time.Now().Add(time.Minute).Unix(),
++	}, embedTestSecret)
++	require.NoError(t, err)
++	require.NotContains(t, ciphertext, embedTestAPIKey)
++	require.NotContains(t, ciphertext, "sk-")
++
++	// 换一把 secret 解不开。
++	_, err = openWorkbenchEmbedTicket(ciphertext, "another-secret-0123456789abcdef")
++	require.Error(t, err)
++
++	opened, err := openWorkbenchEmbedTicket(ciphertext, embedTestSecret)
++	require.NoError(t, err)
++	require.Equal(t, int64(7), opened.UserID)
++	require.Equal(t, embedTestAPIKey, opened.APIKey)
++}
++
++func TestWorkbenchEmbedExchangeRateLimit(t *testing.T) {
++	t.Setenv("WORKBENCH_EMBED_SECRET", embedTestSecret)
++	keys, users := workbenchEmbedTestFixtures()
++	router, _ := newWorkbenchEmbedTestRouter(t, keys, users)
++
++	// 固定窗口限流器本身：第 limit+1 次被拒、窗口过后恢复。
++	limiter := newWorkbenchFixedWindowLimiter()
++	now := time.Unix(1_700_000_000, 0)
++	for i := 0; i < 3; i++ {
++		ok, retry := limiter.allow("ip:1.2.3.4", 3, time.Minute, now)
++		require.True(t, ok)
++		require.Zero(t, retry)
++	}
++	ok, retry := limiter.allow("ip:1.2.3.4", 3, time.Minute, now)
++	require.False(t, ok)
++	require.Equal(t, 60, retry)
++	ok, _ = limiter.allow("ip:1.2.3.4", 3, time.Minute, now.Add(time.Minute))
++	require.True(t, ok)
++
++	// 兑换端点确实挂了限流：连续错误 secret 打满上限后回 429。
++	for i := 0; i < workbenchEmbedExchangeLimit; i++ {
++		w := postJSON(router, "/exchange", `{"ticket":"x"}`, map[string]string{"X-Embed-Secret": embedTestSecret})
++		require.Equal(t, http.StatusUnauthorized, w.Code)
++	}
++	limited := postJSON(router, "/exchange", `{"ticket":"x"}`, map[string]string{"X-Embed-Secret": embedTestSecret})
++	require.Equal(t, http.StatusTooManyRequests, limited.Code)
++	require.NotEmpty(t, limited.Header().Get("Retry-After"))
++}
++
++func TestWorkbenchEmbedMemoryTicketStoreSingleUseAndBounded(t *testing.T) {
++	store := newWorkbenchMemoryTickets()
++	store.put("k", "v", time.Minute)
++	val, ok, err := store.take("k")
++	require.NoError(t, err)
++	require.True(t, ok)
++	require.Equal(t, "v", val)
++	_, ok, _ = store.take("k")
++	require.False(t, ok)
++
++	store.put("expired", "v", -time.Second)
++	_, ok, _ = store.take("expired")
++	require.False(t, ok)
++
++	// 存储写满时不挤掉未过期的票据：新票据写不进去（兑换时按失效处理）。
++	for i := 0; i < workbenchMemoryTicketLimit; i++ {
++		store.put("fill-"+strings.Repeat("x", i%4)+string(rune('a'+i%26))+time.Now().String()+string(rune(i)), "v", time.Minute)
++	}
++	store.put("overflow", "v", time.Minute)
++	_, ok, _ = store.take("overflow")
++	require.False(t, ok)
++}
++
++func TestWorkbenchEmbedRedisTicketStoreSingleUseAndTTL(t *testing.T) {
++	mini := miniredis.RunT(t)
++	rdb := redis.NewClient(&redis.Options{Addr: mini.Addr()})
++	t.Cleanup(func() { _ = rdb.Close() })
++
++	keys, users := workbenchEmbedTestFixtures()
++	keyRepo := &workbenchEmbedKeyRepo{byPlaintext: keys}
++	userRepo := &workbenchEmbedUserRepo{users: users}
++	apiKeySvc := service.NewAPIKeyService(keyRepo, userRepo, nil, nil, nil, nil, &config.Config{})
++	h := NewWorkbenchEmbedHandler(apiKeySvc, service.NewUserService(userRepo, nil, nil, nil), rdb)
++
++	ctx := context.Background()
++	require.NoError(t, h.storeTicket(ctx, "redis-ticket-1", "ciphertext-1", 30*time.Second))
++
++	// 存储键不是 ticket 原文（不可枚举），值是密文。
++	keysInRedis := mini.Keys()
++	require.Len(t, keysInRedis, 1)
++	require.NotContains(t, keysInRedis[0], "redis-ticket-1")
++	val, ok, err := h.consumeTicket(ctx, "redis-ticket-1")
++	require.NoError(t, err)
++	require.True(t, ok)
++	require.Equal(t, "ciphertext-1", val)
++
++	// GetDel：第二次取不到（单次消费）。
++	_, ok, err = h.consumeTicket(ctx, "redis-ticket-1")
++	require.NoError(t, err)
++	require.False(t, ok)
++
++	// TTL：30 秒后过期。
++	require.NoError(t, h.storeTicket(ctx, "redis-ticket-2", "ciphertext-2", 30*time.Second))
++	mini.FastForward(31 * time.Second)
++	_, ok, _ = h.consumeTicket(ctx, "redis-ticket-2")
++	require.False(t, ok)
++}
+diff --git a/backend/internal/server/middleware/audit_log.go b/backend/internal/server/middleware/audit_log.go
+index 846a8d4..8bbe4af 100644
+--- a/backend/internal/server/middleware/audit_log.go
++++ b/backend/internal/server/middleware/audit_log.go
+@@ -543,7 +543,11 @@ var auditBodyOmittedRoutes = map[string]struct{}{
+ 	"PUT /api/v1/user/api-keys/:id/secret-seal": {},
+ 	// 二次查看授权与 Passkey 校验的请求体几乎全部是凭据（密码 / 动态码 /
+ 	// assertion / 票据），键级脱敏之外再整体不入库，避免新增字段名漏网。
+-	"POST /api/v1/user/api-keys/:id/reveal-authorize":  {},
++	"POST /api/v1/user/api-keys/:id/reveal-authorize": {},
++	// AI Workbench 嵌入交接：ticket 请求体带用户 API key 明文，兑换请求体带 ticket（可换出 key）。
++	// 两条路由都不该把请求体写进 audit_logs，整体省略。
++	"POST /api/v1/embed/workbench/ticket":              {},
++	"POST /api/v1/embed/workbench/exchange":            {},
+ 	"POST /api/v1/user/security/passkey/verify/finish": {},
+ 	// 双因子策略（#561）新增的两个 Passkey finish 接口，当时漏登记：请求体里的
+ 	// credential 是完整的 WebAuthn assertion（authenticatorData / clientDataJSON /
+diff --git a/backend/internal/server/middleware/audit_log_workbench_embed_test.go b/backend/internal/server/middleware/audit_log_workbench_embed_test.go
+new file mode 100644
+index 0000000..7f93958
+--- /dev/null
++++ b/backend/internal/server/middleware/audit_log_workbench_embed_test.go
+@@ -0,0 +1,21 @@
++//go:build unit
++
++package middleware
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++// AI Workbench 嵌入交接的两条路由请求体都带凭据（用户 API Key 明文 / 可换 key 的 ticket），
++// 整体不入审计库；这里钉住登记，防止以后有人删掉 omit 或改了路径。
++func TestWorkbenchEmbedRoutesOmitAuditBodies(t *testing.T) {
++	for _, route := range []string{
++		"POST /api/v1/embed/workbench/ticket",
++		"POST /api/v1/embed/workbench/exchange",
++	} {
++		_, omitted := auditBodyOmittedRoutes[route]
++		require.Truef(t, omitted, "%s must omit its credential-bearing body from audit logs", route)
++	}
++}
+diff --git a/backend/internal/server/router.go b/backend/internal/server/router.go
+index cb62979..f7e16b7 100644
+--- a/backend/internal/server/router.go
++++ b/backend/internal/server/router.go
+@@ -434,6 +434,9 @@ func registerRoutes(
+ 	}
+ 	routes.RegisterAuthRoutes(v1, h, jwtAuth, auditLog, redisClient, settingService, panelRateLimiter)
+ 	routes.RegisterUserRoutes(v1, h, jwtAuth, auditLog, keyRotationGate, settingService, panelRateLimiter)
++	// AI Workbench 整站嵌入：一次性交接 ticket（JWT 建票 / 服务间凭 X-Embed-Secret 换票）。
++	// 默认关闭：未配置 WORKBENCH_EMBED_SECRET 时三个端点都回 404。
++	routes.RegisterWorkbenchEmbedRoutes(v1, handler.NewWorkbenchEmbedHandler(apiKeyService, h.User.UserService(), redisClient), jwtAuth, panelRateLimiter)
+ 	routes.RegisterTeamRoutes(v1, h, jwtAuth, optionalJWTAuth, auditLog, settingService, panelRateLimiter)
+ 	routes.RegisterSubsiteAdminRoutesWithSettings(v1, h, jwtAuth, auditLog, subsiteOwnerAuth, subsiteOwnerStepUp, panelRateLimiter, settingService)
+ 	routes.RegisterModelPlazaRoutes(v1, h, optionalJWTAuth, settingService, panelRateLimiter)
+diff --git a/backend/internal/server/routes/workbench_embed.go b/backend/internal/server/routes/workbench_embed.go
+new file mode 100644
+index 0000000..c93236f
+--- /dev/null
++++ b/backend/internal/server/routes/workbench_embed.go
+@@ -0,0 +1,39 @@
++package routes
++
++import (
++	"github.com/Wei-Shaw/sub2api/internal/handler"
++	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
++
++	"github.com/gin-gonic/gin"
++)
++
++// RegisterWorkbenchEmbedRoutes 注册「AI Workbench 整站嵌入」的账号交接路由：
++//
++//	GET  /api/v1/embed/workbench/config    公开：是否启用 + iframe 路径（前端据此切模式）
++//	POST /api/v1/embed/workbench/ticket    JWT + 身份校验限流：把用户 API Key 封成一次性 ticket
++//	POST /api/v1/embed/workbench/exchange  服务间：X-Embed-Secret 换 ticket → 用户/余额/API Key
++//
++// 未配置 WORKBENCH_EMBED_SECRET 时三个端点都按 handler 里的开关返回 404（默认关闭）。
++// ticket/exchange 都不挂 jwtAuth：前者是浏览器同源 JWT，后者是服务间共享密钥。
++func RegisterWorkbenchEmbedRoutes(
++	v1 *gin.RouterGroup,
++	h *handler.WorkbenchEmbedHandler,
++	jwtAuth middleware.JWTAuthMiddleware,
++	panelRateLimiter *middleware.PanelRateLimiter,
++) {
++	if v1 == nil || h == nil {
++		return
++	}
++	group := v1.Group("/embed/workbench")
++	group.GET("/config", h.Config)
++	group.POST("/exchange", h.Exchange)
++
++	ticket := group.Group("/ticket")
++	ticket.Use(gin.HandlerFunc(jwtAuth))
++	if panelRateLimiter != nil {
++		// 与创建 API Key / 二次查看授权同一个按用户桶（10 次/分钟）：ticket 请求带 key 明文，
++		// 不能让被窃 JWT 拿来高频刷。
++		ticket.Use(panelRateLimiter.KeyVerification())
++	}
++	ticket.POST("", h.CreateTicket)
++}
+diff --git a/frontend/src/api/index.ts b/frontend/src/api/index.ts
+index 53c1a2b..e5e64f5 100644
+--- a/frontend/src/api/index.ts
++++ b/frontend/src/api/index.ts
+@@ -25,6 +25,12 @@ export { passkeyAPI, type PasskeyCredentialSummary } from './passkey'
+ export { default as announcementsAPI } from './announcements'
+ export { groupWatchAPI } from './groupWatch'
+ export { teamsAPI } from './teams'
++export {
++  getWorkbenchEmbedConfig,
++  createWorkbenchEmbedTicket,
++  type WorkbenchEmbedConfig,
++  type WorkbenchEmbedTicket,
++} from './workbenchEmbed'
+ 
+ // Default export
+ export { default } from './client'
+diff --git a/frontend/src/api/workbenchEmbed.ts b/frontend/src/api/workbenchEmbed.ts
+new file mode 100644
+index 0000000..141e60f
+--- /dev/null
++++ b/frontend/src/api/workbenchEmbed.ts
+@@ -0,0 +1,62 @@
++/**
++ * AI Workbench 整站嵌入（Sub2API 账号 + 余额模式）的账号交接 API。
++ *
++ * 流程（同源）：
++ *   1. 读到 enabled=true → 仍按现有流程创建/复用用户专用 API Key（需要密码/TOTP/Passkey 校验）；
++ *   2. 把 key_id + api_key 明文交给 `/embed/workbench/ticket`，换一张一次性 ticket（30s）；
++ *   3. iframe 指向 `${appPath}`；等子页面 postMessage `workbench-embed:ready` 后，
++ *      用 postMessage 把 ticket 交给它（ticket 不进 URL、不进 localStorage）；
++ *   4. 子页面后端拿 ticket 到 Sub2API 换用户与 key（X-Embed-Secret，服务间）。
++ *
++ * 开关与路径由服务端环境变量控制（默认关闭）：config 拉不到/未启用一律按关闭处理，
++ * 老部署的 `/canvas/` 行为完全不受影响。
++ */
++
++import { apiClient } from './client'
++
++export interface WorkbenchEmbedConfig {
++  enabled: boolean
++  /** iframe 指向的站内路径，例如 /aib */
++  appPath?: string
++  /** ticket 有效期（秒） */
++  ticketTtlSeconds?: number
++}
++
++export interface WorkbenchEmbedTicket {
++  ticket: string
++  expiresIn: number
++}
++
++const DISABLED: WorkbenchEmbedConfig = { enabled: false }
++
++/**
++ * 读嵌入开关。失败（旧后端没有这个路由 / 网络问题）按「未启用」处理：
++ * 宁可走回老画布，也不能让一个可选功能的探测失败把整个页面卡住。
++ */
++export async function getWorkbenchEmbedConfig(): Promise<WorkbenchEmbedConfig> {
++  try {
++    const { data } = await apiClient.get<WorkbenchEmbedConfig>('/embed/workbench/config', {
++      skipAuthHeader: true,
++      silentStepUp: true,
++    })
++    if (!data || data.enabled !== true) return DISABLED
++    return data
++  } catch {
++    return DISABLED
++  }
++}
++
++/**
++ * 用当前登录会话 + 用户 API Key 明文换一次性交接 ticket。
++ * 返回值里的 ticket 只能经由同源 postMessage 交给 iframe，不能写进 URL 或存储。
++ */
++export async function createWorkbenchEmbedTicket(keyId: number, apiKey: string): Promise<WorkbenchEmbedTicket> {
++  const { data } = await apiClient.post<WorkbenchEmbedTicket>('/embed/workbench/ticket', {
++    key_id: keyId,
++    api_key: apiKey,
++  })
++  if (!data || typeof data.ticket !== 'string' || data.ticket === '') {
++    throw new Error('workbench embed ticket missing')
++  }
++  return { ticket: data.ticket, expiresIn: Number(data.expiresIn) || 0 }
++}
+diff --git a/frontend/src/utils/__tests__/infiniteCanvas.spec.ts b/frontend/src/utils/__tests__/infiniteCanvas.spec.ts
+index f10fe05..e4c7ff4 100644
+--- a/frontend/src/utils/__tests__/infiniteCanvas.spec.ts
++++ b/frontend/src/utils/__tests__/infiniteCanvas.spec.ts
+@@ -10,6 +10,11 @@ import {
+   resolveHttpBaseUrl,
+   resolveInfiniteCanvasBaseUrl,
+   selectSmartRoutingGroupIds,
++  normalizeWorkbenchEmbedPath,
++  resolveWorkbenchEmbedUrl,
++  parseWorkbenchEmbedChildMessage,
++  WORKBENCH_EMBED_READY_MESSAGE,
++  WORKBENCH_EMBED_NEED_TICKET_MESSAGE,
+ } from '../infiniteCanvas'
+ 
+ describe('selectSmartRoutingGroupIds', () => {
+@@ -138,3 +143,30 @@ describe('probeInfiniteCanvasAvailability', () => {
+     await expect(probeInfiniteCanvasAvailability('/canvas/', errorFetch as unknown as typeof fetch)).resolves.toBe('available')
+   })
+ })
++
++describe('workbench embed helpers (Sub2API account + balance mode)', () => {
++  it('normalizes the iframe path to an in-site absolute path, falling back to /aib', () => {
++    expect(normalizeWorkbenchEmbedPath('/aib')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/workbench/v2')).toBe('/workbench/v2')
++    // 站外地址、协议相对地址、带协议/空白/引号 -> 一律回落默认值（不能把 ticket 送出去）。
++    expect(normalizeWorkbenchEmbedPath('https://evil.example/x')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('//evil.example/x')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/aib?x=1')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/aib#frag')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/a b')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/a"b')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('')).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath(undefined)).toBe('/aib')
++    expect(normalizeWorkbenchEmbedPath('/' + 'x'.repeat(250))).toBe('/aib')
++    expect(resolveWorkbenchEmbedUrl('/aib')).toBe('/aib')
++  })
++
++  it('parses only the two child messages; everything else is ignored', () => {
++    expect(parseWorkbenchEmbedChildMessage({ type: WORKBENCH_EMBED_READY_MESSAGE })).toBe('ready')
++    expect(parseWorkbenchEmbedChildMessage({ type: WORKBENCH_EMBED_NEED_TICKET_MESSAGE })).toBe('need-ticket')
++    expect(parseWorkbenchEmbedChildMessage({ type: 'workbench-embed:ticket' })).toBeNull()
++    expect(parseWorkbenchEmbedChildMessage('workbench-embed:ready')).toBeNull()
++    expect(parseWorkbenchEmbedChildMessage(null)).toBeNull()
++    expect(parseWorkbenchEmbedChildMessage({ type: 123 })).toBeNull()
++  })
++})
+diff --git a/frontend/src/utils/infiniteCanvas.ts b/frontend/src/utils/infiniteCanvas.ts
+index 6580f4d..26363a0 100644
+--- a/frontend/src/utils/infiniteCanvas.ts
++++ b/frontend/src/utils/infiniteCanvas.ts
+@@ -52,6 +52,51 @@ export function buildInfiniteCanvasImportUrl(options: {
+   return url.toString()
+ }
+ 
++// ==================== AI Workbench 整站嵌入（Sub2API 账号/余额模式） ====================
++//
++// 进入 /infinite-canvas 时，页面先把用户专用 API Key（创建/校验流程不变）封成一次性 ticket，
++// 再把 iframe 指向整站（默认 /aib）。iframe 子页面（AI Workbench）加载好后发 ready，
++// 父页面用同源 postMessage 把 ticket 交过去；ticket 绝不出现在 URL / localStorage 里。
++
++export const WORKBENCH_EMBED_DEFAULT_APP_PATH = '/aib'
++export const WORKBENCH_EMBED_READY_MESSAGE = 'workbench-embed:ready'
++export const WORKBENCH_EMBED_TICKET_MESSAGE = 'workbench-embed:ticket'
++export const WORKBENCH_EMBED_NEED_TICKET_MESSAGE = 'workbench-embed:need-ticket'
++
++/**
++ * 规整嵌入路径：只接受站内绝对路径（以单个 `/` 开头、无协议、无空白/引号/反斜杠）。
++ * 不合法一律回落默认 `/aib` —— 服务端已经校验过一次，这里防止配置被误改后把 iframe
++ * 指到站外（那等于把 ticket/会话送出去）。
++ */
++export function normalizeWorkbenchEmbedPath(appPath: string | undefined | null): string {
++  const raw = String(appPath ?? '').trim()
++  if (!raw.startsWith('/') || raw.startsWith('//')) return WORKBENCH_EMBED_DEFAULT_APP_PATH
++  if (raw.includes('://') || raw.includes('\\') || /[\s"'<>?#]/.test(raw)) return WORKBENCH_EMBED_DEFAULT_APP_PATH
++  if (raw.length > 200) return WORKBENCH_EMBED_DEFAULT_APP_PATH
++  return raw
++}
++
++/** iframe 的 src：同源相对路径（由服务端 appPath 决定，默认 /aib）。 */
++export function resolveWorkbenchEmbedUrl(appPath: string | undefined | null): string {
++  return normalizeWorkbenchEmbedPath(appPath)
++}
++
++/**
++ * 子页面发回父页面的消息类型：
++ *   - ready：iframe 已加载并挂好 listener → 父页面 post 当前 ticket；
++ *   - need-ticket：ticket 过期/已消费（例如子页面重试登录）→ 父页面重新换一张再 post。
++ * 其它消息一律忽略（父页面只认自己 iframe 发来的这两种）。
++ */
++export type WorkbenchEmbedChildMessageType = 'ready' | 'need-ticket'
++
++export function parseWorkbenchEmbedChildMessage(data: unknown): WorkbenchEmbedChildMessageType | null {
++  if (!data || typeof data !== 'object') return null
++  const type = (data as { type?: unknown }).type
++  if (type === WORKBENCH_EMBED_READY_MESSAGE) return 'ready'
++  if (type === WORKBENCH_EMBED_NEED_TICKET_MESSAGE) return 'need-ticket'
++  return null
++}
++
+ export function findReusableCanvasKey(keys: ApiKey[], name = INFINITE_CANVAS_KEY_NAME): ApiKey | undefined {
+   const matches = keys.filter((key) => key.name === name)
+   return matches.find(isUsableCanvasKey) ?? matches[0]
+diff --git a/frontend/src/views/user/InfiniteCanvasView.vue b/frontend/src/views/user/InfiniteCanvasView.vue
+index a51bda8..bb7f839 100644
+--- a/frontend/src/views/user/InfiniteCanvasView.vue
++++ b/frontend/src/views/user/InfiniteCanvasView.vue
+@@ -127,7 +127,9 @@
+         <div v-else class="canvas-embed-shell">
+           <iframe
+             v-if="embedUrl"
++            ref="iframeRef"
+             :src="embedUrl"
++            :data-embed-mode="embedMode"
+             class="canvas-embed-frame"
+             allow="clipboard-read; clipboard-write; fullscreen"
+             :title="t('infiniteCanvas.title')"
+@@ -146,15 +148,18 @@ import AppLayout from '@/components/layout/AppLayout.vue'
+ import Icon from '@/components/icons/Icon.vue'
+ import KeyFactorVerification from '@/components/keys/KeyFactorVerification.vue'
+ import { needsKeyVerification } from '@/utils/apiKeyVerification'
+-import { keysAPI } from '@/api'
++import { keysAPI, getWorkbenchEmbedConfig, createWorkbenchEmbedTicket } from '@/api'
+ import { useAppStore, useAuthStore } from '@/stores'
+ import type { ApiKeyVerificationFactors, ApiKeyVerificationPayload } from '@/types'
+ import { detectTheme } from '@/utils/embedded-url'
+ import {
++  WORKBENCH_EMBED_TICKET_MESSAGE,
+   buildInfiniteCanvasImportUrl,
++  parseWorkbenchEmbedChildMessage,
+   probeInfiniteCanvasAvailability,
+   resolveHttpBaseUrl,
+   resolveInfiniteCanvasBaseUrl,
++  resolveWorkbenchEmbedUrl,
+ } from '@/utils/infiniteCanvas'
+ import {
+   InfiniteCanvasSetupError,
+@@ -179,6 +184,13 @@ const factorsLoading = ref(false)
+ const verifyError = ref('')
+ const verificationRef = ref<InstanceType<typeof KeyFactorVerification> | null>(null)
+ const embedUrl = ref('')
++const iframeRef = ref<HTMLIFrameElement | null>(null)
++// 'canvas' = 旧的 /canvas/ 独立画布（默认）；'workbench' = 整站 AI Workbench 嵌入（服务端开关）。
++const embedMode = ref<'canvas' | 'workbench'>('canvas')
++// 交接用：钥匙明文只在内存里留一份（用于子页面 ticket 过期时重换），不落 localStorage。
++let embedSession: { keyId: number; apiKey: string } | null = null
++let embedTicket = ''
++let embedTicketExpiresIn = 0
+ let disposed = false
+ 
+ // 账号没有任何可用因子时服务端显式放行，这里不展示校验步骤。
+@@ -221,6 +233,48 @@ async function loadFactors(): Promise<boolean> {
+   }
+ }
+ 
++// ==================== 整站嵌入（AI Workbench）交接 ====================
++// 只有同源、且确实是本页 iframe 发来的消息才处理；ticket 不进 URL / localStorage。
++
++function postEmbedTicket(): void {
++  const win = iframeRef.value?.contentWindow
++  if (!win || !embedTicket) return
++  win.postMessage(
++    { type: WORKBENCH_EMBED_TICKET_MESSAGE, ticket: embedTicket, expiresIn: embedTicketExpiresIn },
++    window.location.origin,
++  )
++}
++
++async function refreshEmbedTicket(): Promise<void> {
++  if (!embedSession) {
++    // 内存里没有钥匙明文（例如刷新后）：重走一遍正常流程（会按需弹身份校验 / 轮换确认）。
++    await prepareSession()
++    return
++  }
++  try {
++    const issued = await createWorkbenchEmbedTicket(embedSession.keyId, embedSession.apiKey)
++    embedTicket = issued.ticket
++    embedTicketExpiresIn = issued.expiresIn
++    postEmbedTicket()
++  } catch {
++    // ticket 换不出来：让用户走一次「重试」，不要静默留着已过期的交接态。
++    if (!disposed) errorCode.value = 'request-failed'
++  }
++}
++
++function onWorkbenchEmbedMessage(event: MessageEvent): void {
++  // 只认同源、且 source 正好是本页 iframe 的消息。
++  if (event.origin !== window.location.origin) return
++  const frame = iframeRef.value
++  if (!frame || event.source !== frame.contentWindow) return
++  const type = parseWorkbenchEmbedChildMessage(event.data)
++  if (type === 'ready') {
++    postEmbedTicket()
++  } else if (type === 'need-ticket') {
++    void refreshEmbedTicket()
++  }
++}
++
+ // allowRotate 只会在用户点了「轮换并进入画布」时为 true；进入页面/刷新页面永远是 false。
+ // verification 只在本次调用里使用，不保存、不写日志。
+ async function prepareSession(createIfMissing = false, allowRotate = false, verification?: ApiKeyVerificationPayload) {
+@@ -236,9 +290,14 @@ async function prepareSession(createIfMissing = false, allowRotate = false, veri
+     if (disposed) return
+     const pageOrigin = window.location.origin
+     const canvasBaseUrl = resolveInfiniteCanvasBaseUrl(pageOrigin)
++    // 服务端开关（默认关闭）：启用时这个页面是「整站 AI Workbench」的账号交接壳，
++    // 不再探测 /canvas/ 也不再拼 apiKey 查询串；关闭时下面原逻辑一字不改。
++    const embedConfig = await getWorkbenchEmbedConfig()
++    if (disposed) return
++    const workbenchEmbed = embedConfig?.enabled === true
+     // Only probe on initial entry / retry; confirmed create/rotate actions already
+     // passed the availability check on mount and should proceed immediately.
+-    if (!createIfMissing && !allowRotate) {
++    if (!workbenchEmbed && !createIfMissing && !allowRotate) {
+       const availability = await probeInfiniteCanvasAvailability(canvasBaseUrl)
+       if (disposed) return
+       if (availability === 'not-installed') {
+@@ -252,15 +311,29 @@ async function prepareSession(createIfMissing = false, allowRotate = false, veri
+       ...(verification ? { verification } : {}),
+     })
+     if (disposed) return
+-    const openaiBaseUrl = resolveHttpBaseUrl(pageOrigin)
+-    embedUrl.value = buildInfiniteCanvasImportUrl({
+-      canvasBaseUrl,
+-      apiKey: session.apiKey,
+-      openaiBaseUrl,
+-      pageOrigin,
+-      theme: detectTheme(),
+-      lang: canvasLang(String(locale.value || '')),
+-    })
++    if (workbenchEmbed) {
++      // 钥匙创建/校验流程照旧（拿到 keyId + 明文）；只把「怎么给画布用」换成一次性 ticket。
++      embedMode.value = 'workbench'
++      embedSession = { keyId: session.keyId, apiKey: session.apiKey }
++      const issued = await createWorkbenchEmbedTicket(session.keyId, session.apiKey)
++      if (disposed) return
++      embedTicket = issued.ticket
++      embedTicketExpiresIn = issued.expiresIn
++      embedUrl.value = resolveWorkbenchEmbedUrl(embedConfig.appPath)
++    } else {
++      embedMode.value = 'canvas'
++      embedSession = null
++      embedTicket = ''
++      const openaiBaseUrl = resolveHttpBaseUrl(pageOrigin)
++      embedUrl.value = buildInfiniteCanvasImportUrl({
++        canvasBaseUrl,
++        apiKey: session.apiKey,
++        openaiBaseUrl,
++        pageOrigin,
++        theme: detectTheme(),
++        lang: canvasLang(String(locale.value || '')),
++      })
++    }
+     rotationTarget.value = null
+     verifyError.value = ''
+     if (session.created) {
+@@ -317,10 +390,14 @@ async function submitPending() {
+ }
+ 
+ onMounted(() => {
++  window.addEventListener('message', onWorkbenchEmbedMessage)
+   void prepareSession()
+ })
+ 
+-onUnmounted(() => { disposed = true })
++onUnmounted(() => {
++  disposed = true
++  window.removeEventListener('message', onWorkbenchEmbedMessage)
++})
+ </script>
+ 
+ <style scoped>
+diff --git a/frontend/src/views/user/__tests__/InfiniteCanvasView.spec.ts b/frontend/src/views/user/__tests__/InfiniteCanvasView.spec.ts
+index fd746ba..d8be619 100644
+--- a/frontend/src/views/user/__tests__/InfiniteCanvasView.spec.ts
++++ b/frontend/src/views/user/__tests__/InfiniteCanvasView.spec.ts
+@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
+ 
+ import InfiniteCanvasView from '../InfiniteCanvasView.vue'
+ 
+-const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSettings, getVerificationFactors, buildVerification, authState } = vi.hoisted(() => ({
++const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSettings, getVerificationFactors, buildVerification, authState, getWorkbenchEmbedConfig, createWorkbenchEmbedTicket } = vi.hoisted(() => ({
+   ensureInfiniteCanvasApiKey: vi.fn(),
+   showSuccess: vi.fn(),
+   showWarning: vi.fn(),
+@@ -11,6 +11,8 @@ const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSetting
+   getVerificationFactors: vi.fn(),
+   buildVerification: vi.fn(),
+   authState: { isAdmin: false },
++  getWorkbenchEmbedConfig: vi.fn(),
++  createWorkbenchEmbedTicket: vi.fn(),
+ }))
+ 
+ vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
+@@ -33,7 +35,11 @@ vi.mock('@/stores', () => ({
+   }),
+   useAuthStore: () => authState,
+ }))
+-vi.mock('@/api', () => ({ keysAPI: { getVerificationFactors } }))
++vi.mock('@/api', () => ({
++  keysAPI: { getVerificationFactors },
++  getWorkbenchEmbedConfig,
++  createWorkbenchEmbedTicket,
++}))
+ // 身份校验组件本身有自己的测试；这里只关心页面如何使用它：渲染它、用它的 buildVerification 取载荷。
+ vi.mock('@/components/keys/KeyFactorVerification.vue', async () => {
+   const { defineComponent, h } = await import('vue')
+@@ -89,6 +95,10 @@ describe('InfiniteCanvasView', () => {
+     getVerificationFactors.mockReset()
+     getVerificationFactors.mockResolvedValue(NO_FACTORS)
+     buildVerification.mockReset()
++    // 默认走老的 /canvas/ 路径（服务端开关默认关闭）；embed 用例单独改。
++    getWorkbenchEmbedConfig.mockReset()
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: false })
++    createWorkbenchEmbedTicket.mockReset()
+   })
+ 
+   afterEach(() => {
+@@ -437,3 +447,132 @@ describe('InfiniteCanvasView', () => {
+     })
+   })
+ })
++
++describe('workbench embed mode (Sub2API account + balance)', () => {
++  beforeEach(() => {
++    // 这个 describe 与上一个同级：不继承它的 beforeEach，这里自己把 mock 与全局桩复位。
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200 }))
++    ensureInfiniteCanvasApiKey.mockReset()
++    showSuccess.mockReset()
++    showWarning.mockReset()
++    getVerificationFactors.mockReset().mockResolvedValue({ available_methods: [], password_available: false, totp_enabled: false, passkey_count: 0, preferred: '', seal_available: false })
++    getWorkbenchEmbedConfig.mockReset().mockResolvedValue({ enabled: false })
++    createWorkbenchEmbedTicket.mockReset()
++  })
++
++  afterEach(() => {
++    vi.unstubAllGlobals()
++    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
++  })
++
++  /** jsdom 里未挂到文档的 iframe 没有 contentWindow：直接给一个可断言的桩。 */
++  function stubFrameWindow(frame: HTMLIFrameElement) {
++    const fake = { postMessage: vi.fn() }
++    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: fake })
++    return fake
++  }
++
++  const EMBED_SESSION = {
++    apiKey: 'sk-workbench-key',
++    groupIds: [2],
++    truncated: false,
++    created: false,
++    keyId: 77,
++  }
++
++  function iframeOf(wrapper: ReturnType<typeof mountView>): HTMLIFrameElement {
++    return wrapper.get('iframe').element as HTMLIFrameElement
++  }
++
++  function dispatchReady(frame: HTMLIFrameElement, data: unknown = { type: 'workbench-embed:ready' }, origin = window.location.origin, source: MessageEventSource | null = frame.contentWindow) {
++    window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
++  }
++
++  function fakeWindow(wrapper: ReturnType<typeof mountView>) {
++    return stubFrameWindow(iframeOf(wrapper))
++  }
++
++  it('embeds the whole workbench (/aib) with a one-time ticket and never puts the key in the URL', async () => {
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib', ticketTtlSeconds: 30 })
++    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-abc', expiresIn: 30 })
++    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
++
++    const wrapper = mountView()
++    await flushPromises()
++
++    // 不再探测 /canvas/（那是老画布分支的事）。
++    expect(globalThis.fetch).not.toHaveBeenCalled()
++    const frame = iframeOf(wrapper)
++    expect(new URL(frame.src).pathname).toBe('/aib')
++    expect(frame.src).not.toContain('apiKey')
++    expect(frame.src).not.toContain('ticket')
++    expect(wrapper.get('iframe').attributes('data-embed-mode')).toBe('workbench')
++    // 仍然走「创建/复用专用 key」那一步（校验流程不变）。
++    expect(ensureInfiniteCanvasApiKey).toHaveBeenCalledWith(undefined, { createIfMissing: false, allowRotate: false })
++    expect(createWorkbenchEmbedTicket).toHaveBeenCalledWith(77, 'sk-workbench-key')
++
++    // 等 iframe 发 ready 之后才把 ticket postMessage 过去。
++    const win = fakeWindow(wrapper)
++    dispatchReady(frame)
++    expect(win.postMessage).toHaveBeenCalledWith(
++      { type: 'workbench-embed:ticket', ticket: 'ticket-abc', expiresIn: 30 },
++      window.location.origin,
++    )
++  })
++
++  it('ignores messages from a different origin, a different source, or of an unknown type', async () => {
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib' })
++    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-1', expiresIn: 30 })
++    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
++    const wrapper = mountView()
++    await flushPromises()
++    const frame = iframeOf(wrapper)
++    const win = fakeWindow(wrapper)
++
++    dispatchReady(frame, { type: 'workbench-embed:ready' }, 'https://evil.example')
++    dispatchReady(frame, { type: 'workbench-embed:ready' }, window.location.origin, null)
++    dispatchReady(frame, { type: 'some-other-message' })
++    expect(win.postMessage).not.toHaveBeenCalled()
++  })
++
++  it('re-issues a fresh ticket when the iframe asks for one after expiry', async () => {
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib' })
++    createWorkbenchEmbedTicket
++      .mockResolvedValueOnce({ ticket: 'ticket-old', expiresIn: 30 })
++      .mockResolvedValueOnce({ ticket: 'ticket-new', expiresIn: 30 })
++    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
++    const wrapper = mountView()
++    await flushPromises()
++    const frame = iframeOf(wrapper)
++    const win = fakeWindow(wrapper)
++
++    dispatchReady(frame, { type: 'workbench-embed:need-ticket' })
++    await flushPromises()
++
++    expect(createWorkbenchEmbedTicket).toHaveBeenCalledTimes(2)
++    expect(win.postMessage).toHaveBeenLastCalledWith(
++      { type: 'workbench-embed:ticket', ticket: 'ticket-new', expiresIn: 30 },
++      window.location.origin,
++    )
++  })
++
++  it('falls back to the classic /canvas/ flow when the embed switch is off', async () => {
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: false })
++    ensureInfiniteCanvasApiKey.mockResolvedValue({ ...EMBED_SESSION, apiKey: 'sk-canvas' })
++    const wrapper = mountView()
++    await flushPromises()
++    const src = wrapper.get('iframe').attributes('src') || ''
++    expect(new URL(src).pathname).toBe('/canvas/')
++    expect(new URL(src).searchParams.get('apiKey')).toBe('sk-canvas')
++    expect(createWorkbenchEmbedTicket).not.toHaveBeenCalled()
++  })
++
++  it('rejects an off-site appPath and falls back to /aib', async () => {
++    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: 'https://evil.example/steal' })
++    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-1', expiresIn: 30 })
++    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
++    const wrapper = mountView()
++    await flushPromises()
++    expect(new URL(iframeOf(wrapper).src).pathname).toBe('/aib')
++  })
++})

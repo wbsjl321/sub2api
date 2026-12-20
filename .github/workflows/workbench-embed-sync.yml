@@ -1,0 +1,77 @@
+name: Sync workbench-embed branch
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'workbench-embed.patch'
+      - '.github/workflows/workbench-embed-sync.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout automation branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Save patch
+        run: cp workbench-embed.patch /tmp/workbench-embed.patch
+
+      - name: Fetch upstream main
+        run: |
+          git remote add upstream https://github.com/kiss-kedaya/sub2api.git
+          git fetch upstream main
+
+      - name: Create workbench-embed from upstream + patch
+        run: |
+          git checkout -B workbench-embed FETCH_HEAD
+          git apply --3way /tmp/workbench-embed.patch
+          git add -A
+          git -c user.name=wbsjl321 -c user.email=wbsjl321@users.noreply.github.com commit -m "chore: apply AI Workbench embed patch"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Frontend typecheck and tests
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec vue-tsc --noEmit
+          pnpm exec vitest run src/utils/__tests__/infiniteCanvas.spec.ts src/views/user/__tests__/InfiniteCanvasView.spec.ts
+
+      - name: Backend tests and build
+        working-directory: backend
+        run: |
+          go test -tags=unit ./internal/handler ./internal/server/middleware ./internal/server/routes
+          go build ./...
+
+      - name: Frontend build
+        working-directory: frontend
+        run: pnpm run build
+
+      - name: Push workbench-embed branch
+        run: git push --force origin workbench-embed
