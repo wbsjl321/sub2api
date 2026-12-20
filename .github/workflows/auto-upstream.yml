@@ -1,0 +1,139 @@
+name: Auto sync upstream and deploy
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+  issues: write
+
+concurrency:
+  group: auto-sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/kiss-kedaya/sub2api.git
+
+jobs:
+  sync-build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream main if behind
+        id: merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "${UPSTREAM_REPO}" 2>/dev/null || true
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge --no-edit -m "chore: merge upstream main into main" upstream/main; then
+            conflicts="$(git diff --name-only --diff-filter=U | tr '\n' ' ' | sed 's/ $//')"
+            if [ "$conflicts" = "backend/cmd/server/VERSION" ]; then
+              echo "Only VERSION conflicted; taking upstream's VERSION."
+              git checkout --theirs -- backend/cmd/server/VERSION
+              git add backend/cmd/server/VERSION
+              git commit --no-edit -m "chore: merge upstream main into main"
+            else
+              git merge --abort 2>/dev/null || true
+              gh issue create --repo "${GITHUB_REPOSITORY}" --title "Upstream merge conflict $(date -u +%F)" --body "Auto merge needs manual resolution. Conflicted files: ${conflicts}"
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "conflict=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          sha="$(git rev-parse HEAD)"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          git log -1 --oneline
+          git push origin HEAD:main
+
+      - name: Compute image tag
+        id: meta
+        if: steps.merge.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(tr -d '[:space:]' < backend/cmd/server/VERSION)"
+          short="$(printf '%s' '${{ steps.merge.outputs.sha }}' | cut -c1-8)"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=auto-${ver}-${short}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        if: steps.merge.outputs.changed == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        if: steps.merge.outputs.changed == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ steps.merge.outputs.sha }}
+            GOPROXY=https://proxy.golang.org,direct
+          tags: |
+            ghcr.io/wbsjl321/sub2api:${{ steps.meta.outputs.tag }}
+            ghcr.io/wbsjl321/sub2api:auto-latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy to server
+        if: steps.merge.outputs.changed == 'true'
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.SUB2API_SSH_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          IMAGE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SSH_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+          {
+            printf "export GHCR_TOKEN='%s'\n" "$GHCR_TOKEN"
+            printf "export GH_ACTOR='%s'\n" "$GH_ACTOR"
+            printf "export IMAGE_TAG='%s'\n" "$IMAGE_TAG"
+            cat <<'REMOTE'
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin >/dev/null
+          docker pull "ghcr.io/wbsjl321/sub2api:${IMAGE_TAG}"
+          docker tag "ghcr.io/wbsjl321/sub2api:${IMAGE_TAG}" "ghcr.io/kiss-kedaya/sub2api:${IMAGE_TAG}"
+          cp /opt/sub2api/.env "/opt/sub2api/.env.bak-auto-$(date +%Y%m%d%H%M%S)"
+          sed -i "s/^SUB2API_VERSION=.*/SUB2API_VERSION=${IMAGE_TAG}/" /opt/sub2api/.env
+          cd /opt/sub2api
+          docker compose up -d sub2api
+          for i in $(seq 1 40); do
+            st="$(docker inspect --format '{{.State.Health.Status}}' sub2api 2>/dev/null || echo unknown)"
+            [ "$st" = "healthy" ] && break
+            sleep 3
+          done
+          echo "health=${st}"
+          curl -fsS -o /dev/null -w "site_http=%{http_code}\n" https://sub.wbsjl.com/
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          REMOTE
+          } | ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /tmp/deploy_key root@212.189.107.7 bash -s
+          rm -f /tmp/deploy_key
