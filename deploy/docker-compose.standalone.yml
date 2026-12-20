@@ -63,6 +63,9 @@ services:
       - SUB2API_UPDATE_REPOSITORY=${SUB2API_UPDATE_REPOSITORY:-kiss-kedaya/sub2api}
       # 在线更新（Go 内置 binary/runtime 策略）查询的 Release 仓库；fork 部署指向自己的 fork。
       - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-}
+      # AI Workbench embed（默认关闭：secret 为空时三个端点 404）。
+      - WORKBENCH_EMBED_SECRET=${WORKBENCH_EMBED_SECRET:-}
+      - WORKBENCH_EMBED_APP_PATH=${WORKBENCH_EMBED_APP_PATH:-}
       - SUB2API_UPDATE_COMPOSE_FILE=${SUB2API_UPDATE_COMPOSE_FILE:-}
       - SUB2API_UPDATE_PROJECT=${SUB2API_UPDATE_PROJECT:-}
       - SUB2API_UPDATE_SERVICES=${SUB2API_UPDATE_SERVICES:-sub2api}
