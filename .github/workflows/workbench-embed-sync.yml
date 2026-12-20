@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sync:
@@ -75,3 +76,40 @@ jobs:
 
       - name: Push workbench-embed branch
         run: git push --force origin workbench-embed
+
+      - name: Create and dispatch release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.[secret] }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          LAST_TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)"
+          if [ -n "$LAST_TAG" ]; then
+            git fetch origin "refs/tags/$LAST_TAG:refs/tags/$LAST_TAG" --force 2>/dev/null || true
+            if git diff --quiet "$LAST_TAG" HEAD; then
+              echo "No content change since $LAST_TAG; skipping release."
+              exit 0
+            fi
+          fi
+          UPSTREAM_VERSION="$(tr -d '[:space:]' < backend/cmd/server/VERSION)"
+          if [ -z "$UPSTREAM_VERSION" ]; then
+            echo "::error::backend/cmd/server/VERSION is empty"; exit 1
+          fi
+          if [ -z "$LAST_TAG" ]; then
+            NEXT="$UPSTREAM_VERSION"
+          else
+            LAST="${LAST_TAG#v}"
+            if [ "$(printf '%s\n%s\n' "$LAST" "$UPSTREAM_VERSION" | sort -V | tail -1)" = "$UPSTREAM_VERSION" ] && [ "$UPSTREAM_VERSION" != "$LAST" ]; then
+              NEXT="$UPSTREAM_VERSION"
+            else
+              NEXT="$(echo "$LAST" | awk -F. '{print $1"."$2"."$3+1}')"
+            fi
+          fi
+          while git rev-parse -q --verify "refs/tags/v$NEXT" >/dev/null 2>&1; do
+            NEXT="$(echo "$NEXT" | awk -F. '{print $1"."$2"."$3+1}')"
+          done
+          git -c user.name=wbsjl321 -c user.email=wbsjl321@users.noreply.github.com tag -a "v$NEXT" -m "AI Workbench embed $NEXT" -m "Automated release from upstream + workbench-embed patch at $(git rev-parse --short HEAD)."
+          git push origin "refs/tags/v$NEXT"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="v$NEXT"
+          echo "Dispatched release.yml for v$NEXT"
