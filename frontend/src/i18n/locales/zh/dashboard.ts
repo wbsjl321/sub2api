@@ -1366,7 +1366,6 @@ export default {
     bonusIsolationBanner: '说明：赠金余额仅可用于标记为「仅使用赠金」的分组，不可划转、不可提现、不可用于购买订阅套餐。',
     needCode: '没有兑换码？',
     buyFromShop: '进入小店购买',
-    openShopInNewTab: '新窗口打开',
     aboutCodes: '关于兑换码',
     codeRule1: '每个兑换码只能使用一次',
     codeRule2: '兑换码可以增加余额、并发数或试用权限',

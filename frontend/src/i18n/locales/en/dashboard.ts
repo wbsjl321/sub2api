@@ -1363,7 +1363,6 @@ export default {
     bonusIsolationBanner: 'Note: Bonus balance can only be used on groups marked Bonus Only. It cannot be transferred, withdrawn, or used to purchase subscriptions.',
     needCode: 'Need a redeem code?',
     buyFromShop: 'Buy from our shop',
-    openShopInNewTab: 'Open in a new window',
     aboutCodes: 'About Redeem Codes',
     codeRule1: 'Each code can only be used once',
     codeRule2: 'Codes may add balance, increase concurrency, or grant trial access',

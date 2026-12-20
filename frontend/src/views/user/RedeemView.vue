@@ -115,15 +115,16 @@
         </form>
         <div class="mt-4 border-t border-default pt-4 text-center text-xs text-muted sm:text-sm">
           {{ t('redeem.needCode') }}
-          <button
-            type="button"
+          <a
+            :href="SHOP_URL"
+            target="_blank"
+            rel="noopener noreferrer"
             class="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
             data-testid="redeem-shop-entry"
-            @click="showShop = true"
           >
             {{ t('redeem.buyFromShop') }}
             <UIcon name="i-lucide-external-link" class="size-3.5" aria-hidden="true" />
-          </button>
+          </a>
         </div>
       </section>
 
@@ -388,35 +389,6 @@
         </UButton>
       </template>
     </UModal>
-
-    <UModal
-      v-model:open="showShop"
-      :title="t('redeem.buyFromShop')"
-      :ui="{ content: 'w-[92vw] max-w-5xl', header: 'pe-14 sm:pe-14', wrapper: 'min-w-0 flex-1', body: 'p-0 overflow-hidden' }"
-      data-testid="redeem-shop-modal"
-    >
-      <template #body>
-        <div class="flex h-[80dvh] flex-col">
-          <div class="flex justify-end border-b border-default px-4 py-2">
-            <a
-              :href="SHOP_URL"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 text-xs text-muted underline-offset-4 hover:underline"
-            >
-              {{ t('redeem.openShopInNewTab') }}
-              <UIcon name="i-lucide-external-link" class="size-3.5" aria-hidden="true" />
-            </a>
-          </div>
-          <iframe
-            v-if="showShop"
-            :src="SHOP_URL"
-            :title="t('redeem.buyFromShop')"
-            class="w-full flex-1 border-0"
-          />
-        </div>
-      </template>
-    </UModal>
   </AppLayout>
 </template>
 
@@ -496,7 +468,6 @@ const redeemCode = ref('')
 const submitting = ref(false)
 const redeemResult = ref<RedeemCode | null>(null)
 const showRedeemResult = ref(false)
-const showShop = ref(false)
 const SHOP_URL = 'https://www.16688.com.cn/shop/S171206'
 const redeemBalanceAfter = ref<number | null>(null)
 const redeemConcurrencyAfter = ref<number | null>(null)
