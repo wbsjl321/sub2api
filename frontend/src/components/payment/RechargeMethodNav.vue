@@ -95,6 +95,17 @@ interface ChannelItem {
 
 const channels = computed<ChannelItem[]>(() => {
   const list: ChannelItem[] = []
+  if (props.redeemEnabled) {
+    list.push({
+      id: 'redeem',
+      to: '/redeem',
+      icon: 'i-lucide-gift',
+      title: t('billing.rechargeChannels.redeemTitle'),
+      desc: t('billing.rechargeChannels.redeemDesc'),
+      activeIconClass: 'bg-violet-500/15 text-violet-600 dark:text-violet-400',
+      idleIconClass: 'bg-violet-500/10 text-violet-600/85 dark:text-violet-400/85 group-hover:bg-violet-500/15 group-hover:text-violet-600 dark:group-hover:text-violet-400',
+    })
+  }
   if (props.paymentEnabled) {
     list.push({
       id: 'payment',
@@ -115,17 +126,6 @@ const channels = computed<ChannelItem[]>(() => {
       desc: t('billing.rechargeChannels.usdtDesc'),
       activeIconClass: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
       idleIconClass: 'bg-emerald-500/10 text-emerald-600/85 dark:text-emerald-400/85 group-hover:bg-emerald-500/15 group-hover:text-emerald-600 dark:group-hover:text-emerald-400',
-    })
-  }
-  if (props.redeemEnabled) {
-    list.push({
-      id: 'redeem',
-      to: '/redeem',
-      icon: 'i-lucide-gift',
-      title: t('billing.rechargeChannels.redeemTitle'),
-      desc: t('billing.rechargeChannels.redeemDesc'),
-      activeIconClass: 'bg-violet-500/15 text-violet-600 dark:text-violet-400',
-      idleIconClass: 'bg-violet-500/10 text-violet-600/85 dark:text-violet-400/85 group-hover:bg-violet-500/15 group-hover:text-violet-600 dark:group-hover:text-violet-400',
     })
   }
   return list
