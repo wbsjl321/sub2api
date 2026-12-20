@@ -80,7 +80,7 @@ jobs:
       - name: Create and dispatch release
         id: release
         env:
-          GH_TOKEN: ${{ secrets.[secret] }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           git fetch --tags --force
