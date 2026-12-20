@@ -25,6 +25,12 @@ export { passkeyAPI, type PasskeyCredentialSummary } from './passkey'
 export { default as announcementsAPI } from './announcements'
 export { groupWatchAPI } from './groupWatch'
 export { teamsAPI } from './teams'
+export {
+  getWorkbenchEmbedConfig,
+  createWorkbenchEmbedTicket,
+  type WorkbenchEmbedConfig,
+  type WorkbenchEmbedTicket,
+} from './workbenchEmbed'
 
 // Default export
 export { default } from './client'

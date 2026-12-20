@@ -45,13 +45,18 @@ type updateServiceGitHubClientStub struct {
 	checksumFn     func(ctx context.Context, url string) ([]byte, error)
 	downloadCalls  int
 	checksumCalls  int
+	// 记录实际查询的仓库，用于断言 UPDATE_GITHUB_REPO 的生效与默认回落。
+	latestRepo string
+	recentRepo string
 }
 
-func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchLatestRelease(_ context.Context, repo string) (*GitHubRelease, error) {
+	s.latestRepo = repo
 	return s.release, nil
 }
 
-func (s *updateServiceGitHubClientStub) FetchRecentReleases(context.Context, string, int) ([]*GitHubRelease, error) {
+func (s *updateServiceGitHubClientStub) FetchRecentReleases(_ context.Context, repo string, _ int) ([]*GitHubRelease, error) {
+	s.recentRepo = repo
 	return s.recentReleases, s.recentErr
 }
 
@@ -880,4 +885,67 @@ func TestCappedTailBufferBoundsMemoryAndPreservesPendingMessage(t *testing.T) {
 	require.LessOrEqual(t, cap(buf.buf), updateMigrationOutputCapBytes)
 	require.True(t, pendingMigrationMessage.Match(got))
 	require.True(t, strings.HasSuffix(string(got), trailer))
+}
+
+// ==================== UPDATE_GITHUB_REPO（更新源可配置） ====================
+
+func TestUpdateGitHubRepoDefaultsToUpstream(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_REPO", "")
+	require.Equal(t, "kiss-kedaya/sub2api", updateGitHubRepo())
+}
+
+func TestUpdateGitHubRepoHonoursForkOverride(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_REPO", "  wbsjl321/sub2api  ")
+	require.Equal(t, "wbsjl321/sub2api", updateGitHubRepo())
+}
+
+func TestUpdateGitHubRepoFallsBackOnMalformedValue(t *testing.T) {
+	for _, value := range []string{
+		"wbsjl321",                            // 缺 owner/repo 分隔
+		"https://github.com/wbsjl321/sub2api", // 带协议
+		"wbsjl321/sub2api/extra",              // 多一段路径
+		"wbsjl321/../sub2api",                 // 路径穿越
+		"wbsjl 321/sub2api",                   // 空白
+		"/sub2api",                            // 缺 owner
+		"wbsjl321/",                           // 缺 repo
+		strings.Repeat("a", 200) + "/sub2api", // 超长
+	} {
+		t.Setenv("UPDATE_GITHUB_REPO", value)
+		require.Equalf(t, "kiss-kedaya/sub2api", updateGitHubRepo(), "value=%q 应回落默认上游", value)
+	}
+}
+
+func TestUpdateServiceUsesUpdateGitHubRepoForLatestAndRollback(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_REPO", "wbsjl321/sub2api")
+	stub := &updateServiceGitHubClientStub{
+		release:        &GitHubRelease{TagName: "v0.1.148", Assets: []GitHubAsset{}},
+		recentReleases: []*GitHubRelease{{TagName: "v0.1.147"}},
+	}
+	svc := NewUpdateService(&updateServiceCacheStub{}, stub, "0.1.147", "release")
+
+	info, err := svc.CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, "wbsjl321/sub2api", stub.latestRepo, "更新检查必须查 UPDATE_GITHUB_REPO 指向的仓库")
+
+	_, err = svc.ListRollbackVersions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "wbsjl321/sub2api", stub.recentRepo, "回滚候选也要来自同一个仓库")
+}
+
+func TestUpdateServiceKeepsUpstreamRepoWhenOverrideUnset(t *testing.T) {
+	t.Setenv("UPDATE_GITHUB_REPO", "")
+	stub := &updateServiceGitHubClientStub{
+		release:        &GitHubRelease{TagName: "v0.1.148", Assets: []GitHubAsset{}},
+		recentReleases: []*GitHubRelease{{TagName: "v0.1.147"}},
+	}
+	svc := NewUpdateService(&updateServiceCacheStub{}, stub, "0.1.147", "release")
+
+	_, err := svc.CheckUpdate(context.Background(), true)
+	require.NoError(t, err)
+	require.Equal(t, "kiss-kedaya/sub2api", stub.latestRepo)
+
+	_, err = svc.ListRollbackVersions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "kiss-kedaya/sub2api", stub.recentRepo)
 }

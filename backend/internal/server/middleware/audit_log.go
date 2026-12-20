@@ -543,7 +543,11 @@ var auditBodyOmittedRoutes = map[string]struct{}{
 	"PUT /api/v1/user/api-keys/:id/secret-seal": {},
 	// 二次查看授权与 Passkey 校验的请求体几乎全部是凭据（密码 / 动态码 /
 	// assertion / 票据），键级脱敏之外再整体不入库，避免新增字段名漏网。
-	"POST /api/v1/user/api-keys/:id/reveal-authorize":  {},
+	"POST /api/v1/user/api-keys/:id/reveal-authorize": {},
+	// AI Workbench 嵌入交接：ticket 请求体带用户 API key 明文，兑换请求体带 ticket（可换出 key）。
+	// 两条路由都不该把请求体写进 audit_logs，整体省略。
+	"POST /api/v1/embed/workbench/ticket":              {},
+	"POST /api/v1/embed/workbench/exchange":            {},
 	"POST /api/v1/user/security/passkey/verify/finish": {},
 	// 双因子策略（#561）新增的两个 Passkey finish 接口，当时漏登记：请求体里的
 	// credential 是完整的 WebAuthn assertion（authenticatorData / clientDataJSON /

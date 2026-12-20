@@ -434,6 +434,9 @@ func registerRoutes(
 	}
 	routes.RegisterAuthRoutes(v1, h, jwtAuth, auditLog, redisClient, settingService, panelRateLimiter)
 	routes.RegisterUserRoutes(v1, h, jwtAuth, auditLog, keyRotationGate, settingService, panelRateLimiter)
+	// AI Workbench 整站嵌入：一次性交接 ticket（JWT 建票 / 服务间凭 X-Embed-Secret 换票）。
+	// 默认关闭：未配置 WORKBENCH_EMBED_SECRET 时三个端点都回 404。
+	routes.RegisterWorkbenchEmbedRoutes(v1, handler.NewWorkbenchEmbedHandler(apiKeyService, h.User.UserService(), redisClient), jwtAuth, panelRateLimiter)
 	routes.RegisterTeamRoutes(v1, h, jwtAuth, optionalJWTAuth, auditLog, settingService, panelRateLimiter)
 	routes.RegisterSubsiteAdminRoutesWithSettings(v1, h, jwtAuth, auditLog, subsiteOwnerAuth, subsiteOwnerStepUp, panelRateLimiter, settingService)
 	routes.RegisterModelPlazaRoutes(v1, h, optionalJWTAuth, settingService, panelRateLimiter)
