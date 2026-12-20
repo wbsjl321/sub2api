@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -34,7 +35,10 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "kiss-kedaya/sub2api"
+	// githubRepo 是未设置 UPDATE_GITHUB_REPO 时的默认更新源（上游仓库）。
+	// 跑 fork 的部署把它指向自己的 fork（带补丁的 Release + checksums.txt），
+	// 否则「立即更新」会下载官方二进制把补丁覆盖掉。
+	githubRepo = "kiss-kedaya/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -53,6 +57,27 @@ const (
 	updateStrategyOrchestrated = "orchestrated"
 	updateStrategyDisabled     = "disabled"
 )
+
+// updateGitHubRepoEnv 指定在线更新/发布说明查询的 GitHub 仓库（owner/name）。
+// 未设置（或值不合法）时仍用上游 githubRepo —— 这是「更新源可配置」的唯一开关。
+const updateGitHubRepoEnv = "UPDATE_GITHUB_REPO"
+
+// githubRepoPattern 约束 owner/name 形态：repo 会直接拼进 api.github.com 的 URL，
+// 放任任意字符等于让一个环境变量把请求带到别的路径上。
+var githubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+// updateGitHubRepo 返回本次更新检查要查询的仓库：UPDATE_GITHUB_REPO 合法就用它，
+// 否则回落默认的上游仓库（写错的值不会把更新按钮弄坏，也不会改变默认行为）。
+func updateGitHubRepo() string {
+	repo := strings.TrimSpace(os.Getenv(updateGitHubRepoEnv))
+	if repo == "" {
+		return githubRepo
+	}
+	if len(repo) > 128 || !githubRepoPattern.MatchString(repo) {
+		return githubRepo
+	}
+	return repo
+}
 
 // UpdateCache defines cache operations for update service
 type UpdateCache interface {
@@ -545,7 +570,7 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 // fetchRollbackCandidates fetches recent releases and keeps the newest
 // maxRollbackVersions entries strictly older than the current version.
 func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubRelease, error) {
-	releases, err := s.githubClient.FetchRecentReleases(ctx, githubRepo, rollbackFetchPageSize)
+	releases, err := s.githubClient.FetchRecentReleases(ctx, updateGitHubRepo(), rollbackFetchPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -582,7 +607,7 @@ func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubR
 }
 
 func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, error) {
-	release, err := s.githubClient.FetchLatestRelease(ctx, githubRepo)
+	release, err := s.githubClient.FetchLatestRelease(ctx, updateGitHubRepo())
 	if err != nil {
 		return nil, err
 	}

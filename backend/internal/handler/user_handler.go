@@ -50,6 +50,15 @@ func NewUserHandler(
 	}
 }
 
+// UserService 暴露底层用户服务给同进程的其它 handler（如 workbench embed 的交接端点），
+// 避免为了一个只读查询再把 UserService 作为新参数穿过 wire/Handlers 结构。
+func (h *UserHandler) UserService() *service.UserService {
+	if h == nil {
+		return nil
+	}
+	return h.userService
+}
+
 // SetTotpService 注入 5 分钟 2FA 凭证门控所需的 TOTP 服务。
 func (h *UserHandler) SetTotpService(totpService *service.TotpService) {
 	if h == nil {

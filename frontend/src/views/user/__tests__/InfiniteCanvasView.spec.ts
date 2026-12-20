@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import InfiniteCanvasView from '../InfiniteCanvasView.vue'
 
-const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSettings, getVerificationFactors, buildVerification, authState } = vi.hoisted(() => ({
+const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSettings, getVerificationFactors, buildVerification, authState, getWorkbenchEmbedConfig, createWorkbenchEmbedTicket } = vi.hoisted(() => ({
   ensureInfiniteCanvasApiKey: vi.fn(),
   showSuccess: vi.fn(),
   showWarning: vi.fn(),
@@ -11,6 +11,8 @@ const { ensureInfiniteCanvasApiKey, showSuccess, showWarning, fetchPublicSetting
   getVerificationFactors: vi.fn(),
   buildVerification: vi.fn(),
   authState: { isAdmin: false },
+  getWorkbenchEmbedConfig: vi.fn(),
+  createWorkbenchEmbedTicket: vi.fn(),
 }))
 
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
@@ -33,7 +35,11 @@ vi.mock('@/stores', () => ({
   }),
   useAuthStore: () => authState,
 }))
-vi.mock('@/api', () => ({ keysAPI: { getVerificationFactors } }))
+vi.mock('@/api', () => ({
+  keysAPI: { getVerificationFactors },
+  getWorkbenchEmbedConfig,
+  createWorkbenchEmbedTicket,
+}))
 // 身份校验组件本身有自己的测试；这里只关心页面如何使用它：渲染它、用它的 buildVerification 取载荷。
 vi.mock('@/components/keys/KeyFactorVerification.vue', async () => {
   const { defineComponent, h } = await import('vue')
@@ -89,6 +95,10 @@ describe('InfiniteCanvasView', () => {
     getVerificationFactors.mockReset()
     getVerificationFactors.mockResolvedValue(NO_FACTORS)
     buildVerification.mockReset()
+    // 默认走老的 /canvas/ 路径（服务端开关默认关闭）；embed 用例单独改。
+    getWorkbenchEmbedConfig.mockReset()
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: false })
+    createWorkbenchEmbedTicket.mockReset()
   })
 
   afterEach(() => {
@@ -435,5 +445,134 @@ describe('InfiniteCanvasView', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(new URL(wrapper.get('iframe').attributes('src')!).searchParams.get('apiKey')).toBe('sk-created')
     })
+  })
+})
+
+describe('workbench embed mode (Sub2API account + balance)', () => {
+  beforeEach(() => {
+    // 这个 describe 与上一个同级：不继承它的 beforeEach，这里自己把 mock 与全局桩复位。
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200 }))
+    ensureInfiniteCanvasApiKey.mockReset()
+    showSuccess.mockReset()
+    showWarning.mockReset()
+    getVerificationFactors.mockReset().mockResolvedValue({ available_methods: [], password_available: false, totp_enabled: false, passkey_count: 0, preferred: '', seal_available: false })
+    getWorkbenchEmbedConfig.mockReset().mockResolvedValue({ enabled: false })
+    createWorkbenchEmbedTicket.mockReset()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  })
+
+  /** jsdom 里未挂到文档的 iframe 没有 contentWindow：直接给一个可断言的桩。 */
+  function stubFrameWindow(frame: HTMLIFrameElement) {
+    const fake = { postMessage: vi.fn() }
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: fake })
+    return fake
+  }
+
+  const EMBED_SESSION = {
+    apiKey: 'sk-workbench-key',
+    groupIds: [2],
+    truncated: false,
+    created: false,
+    keyId: 77,
+  }
+
+  function iframeOf(wrapper: ReturnType<typeof mountView>): HTMLIFrameElement {
+    return wrapper.get('iframe').element as HTMLIFrameElement
+  }
+
+  function dispatchReady(frame: HTMLIFrameElement, data: unknown = { type: 'workbench-embed:ready' }, origin = window.location.origin, source: MessageEventSource | null = frame.contentWindow) {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
+  }
+
+  function fakeWindow(wrapper: ReturnType<typeof mountView>) {
+    return stubFrameWindow(iframeOf(wrapper))
+  }
+
+  it('embeds the whole workbench (/aib) with a one-time ticket and never puts the key in the URL', async () => {
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib', ticketTtlSeconds: 30 })
+    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-abc', expiresIn: 30 })
+    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // 不再探测 /canvas/（那是老画布分支的事）。
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+    const frame = iframeOf(wrapper)
+    expect(new URL(frame.src).pathname).toBe('/aib')
+    expect(frame.src).not.toContain('apiKey')
+    expect(frame.src).not.toContain('ticket')
+    expect(wrapper.get('iframe').attributes('data-embed-mode')).toBe('workbench')
+    // 仍然走「创建/复用专用 key」那一步（校验流程不变）。
+    expect(ensureInfiniteCanvasApiKey).toHaveBeenCalledWith(undefined, { createIfMissing: false, allowRotate: false })
+    expect(createWorkbenchEmbedTicket).toHaveBeenCalledWith(77, 'sk-workbench-key')
+
+    // 等 iframe 发 ready 之后才把 ticket postMessage 过去。
+    const win = fakeWindow(wrapper)
+    dispatchReady(frame)
+    expect(win.postMessage).toHaveBeenCalledWith(
+      { type: 'workbench-embed:ticket', ticket: 'ticket-abc', expiresIn: 30 },
+      window.location.origin,
+    )
+  })
+
+  it('ignores messages from a different origin, a different source, or of an unknown type', async () => {
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib' })
+    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-1', expiresIn: 30 })
+    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
+    const wrapper = mountView()
+    await flushPromises()
+    const frame = iframeOf(wrapper)
+    const win = fakeWindow(wrapper)
+
+    dispatchReady(frame, { type: 'workbench-embed:ready' }, 'https://evil.example')
+    dispatchReady(frame, { type: 'workbench-embed:ready' }, window.location.origin, null)
+    dispatchReady(frame, { type: 'some-other-message' })
+    expect(win.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('re-issues a fresh ticket when the iframe asks for one after expiry', async () => {
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: '/aib' })
+    createWorkbenchEmbedTicket
+      .mockResolvedValueOnce({ ticket: 'ticket-old', expiresIn: 30 })
+      .mockResolvedValueOnce({ ticket: 'ticket-new', expiresIn: 30 })
+    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
+    const wrapper = mountView()
+    await flushPromises()
+    const frame = iframeOf(wrapper)
+    const win = fakeWindow(wrapper)
+
+    dispatchReady(frame, { type: 'workbench-embed:need-ticket' })
+    await flushPromises()
+
+    expect(createWorkbenchEmbedTicket).toHaveBeenCalledTimes(2)
+    expect(win.postMessage).toHaveBeenLastCalledWith(
+      { type: 'workbench-embed:ticket', ticket: 'ticket-new', expiresIn: 30 },
+      window.location.origin,
+    )
+  })
+
+  it('falls back to the classic /canvas/ flow when the embed switch is off', async () => {
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: false })
+    ensureInfiniteCanvasApiKey.mockResolvedValue({ ...EMBED_SESSION, apiKey: 'sk-canvas' })
+    const wrapper = mountView()
+    await flushPromises()
+    const src = wrapper.get('iframe').attributes('src') || ''
+    expect(new URL(src).pathname).toBe('/canvas/')
+    expect(new URL(src).searchParams.get('apiKey')).toBe('sk-canvas')
+    expect(createWorkbenchEmbedTicket).not.toHaveBeenCalled()
+  })
+
+  it('rejects an off-site appPath and falls back to /aib', async () => {
+    getWorkbenchEmbedConfig.mockResolvedValue({ enabled: true, appPath: 'https://evil.example/steal' })
+    createWorkbenchEmbedTicket.mockResolvedValue({ ticket: 'ticket-1', expiresIn: 30 })
+    ensureInfiniteCanvasApiKey.mockResolvedValue(EMBED_SESSION)
+    const wrapper = mountView()
+    await flushPromises()
+    expect(new URL(iframeOf(wrapper).src).pathname).toBe('/aib')
   })
 })
