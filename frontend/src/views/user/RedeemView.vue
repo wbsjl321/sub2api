@@ -76,6 +76,22 @@
         data-testid="negative-balance-notice"
       />
 
+      <!-- Shop Entry -->
+      <section v-if="!keyRotationRequired" class="rounded-lg bg-default p-4 shadow-xs ring ring-default sm:p-6 dark:shadow-none">
+        <UButton
+          size="xl"
+          block
+          color="primary"
+          icon="i-lucide-shopping-bag"
+          class="py-3 text-base font-semibold"
+          data-testid="redeem-shop-entry"
+          @click="showShop = true"
+        >
+          {{ t('redeem.buyFromShop') }}
+        </UButton>
+        <p class="mt-2 text-center text-xs text-muted sm:text-sm">{{ t('redeem.needCode') }}</p>
+      </section>
+
       <!-- Redeem Form -->
       <section v-if="!keyRotationRequired" class="rounded-lg bg-default p-4 shadow-xs ring ring-default sm:p-6 dark:shadow-none">
         <form @submit.prevent="handleRedeem" class="space-y-4 sm:space-y-5">
@@ -113,18 +129,6 @@
             {{ submitting ? t('redeem.redeeming') : t('redeem.redeemButton') }}
           </UButton>
         </form>
-        <div class="mt-4 border-t border-default pt-4 text-center text-xs text-muted sm:text-sm">
-          {{ t('redeem.needCode') }}
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-            data-testid="redeem-shop-entry"
-            @click="showShop = true"
-          >
-            {{ t('redeem.buyFromShop') }}
-            <UIcon name="i-lucide-external-link" class="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
       </section>
 
       <!-- Error Message -->
