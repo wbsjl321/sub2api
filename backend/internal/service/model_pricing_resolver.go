@@ -347,6 +347,7 @@ func (r *ModelPricingResolver) applyTokenOverrides(chPricing *ChannelModelPricin
 	applyChannelImageInputPrice(chPricing, resolved.BasePricing)
 
 	// 区间未命中时回退到上面已经应用渠道覆盖的基础价。
+	applyChannelLongContextOverrides(chPricing, resolved.BasePricing)
 	resolved.Intervals = filterValidIntervals(chPricing.Intervals)
 }
 
@@ -506,4 +507,35 @@ func (r *ModelPricingResolver) GetRequestTierPriceByContext(resolved *ResolvedPr
 		return *iv.PerRequestPrice
 	}
 	return 0
+}
+
+
+// applyChannelLongContextOverrides applies long-context ladder fields from a
+// group/channel pricing card. Nil fields keep the model catalog / fallback
+// values; an explicit threshold of 0 disables long-context multipliers.
+func applyChannelLongContextOverrides(chPricing *ChannelModelPricing, pricing *ModelPricing) {
+	if chPricing == nil || pricing == nil {
+		return
+	}
+	if chPricing.LongContextInputThreshold != nil {
+		threshold := *chPricing.LongContextInputThreshold
+		if threshold < 0 {
+			threshold = 0
+		}
+		pricing.LongContextInputThreshold = threshold
+		if threshold == 0 {
+			pricing.LongContextInputMultiplier = 0
+			pricing.LongContextOutputMultiplier = 0
+			return
+		}
+	}
+	if chPricing.LongContextThresholdInclusive != nil {
+		pricing.LongContextThresholdInclusive = *chPricing.LongContextThresholdInclusive
+	}
+	if chPricing.LongContextInputMultiplier != nil {
+		pricing.LongContextInputMultiplier = *chPricing.LongContextInputMultiplier
+	}
+	if chPricing.LongContextOutputMultiplier != nil {
+		pricing.LongContextOutputMultiplier = *chPricing.LongContextOutputMultiplier
+	}
 }
