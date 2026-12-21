@@ -113,6 +113,12 @@ type ChannelModelPricing struct {
 	FlexMultiplier               *float64             `json:"flex_multiplier"`
 	UltrafastMultiplier          *float64             `json:"ultrafast_multiplier"` // Ultrafast 档位倍率；nil 沿用模型自有值
 	MaxReasoningEffortMultiplier *float64             `json:"max_reasoning_effort_multiplier"`
+	// Long-context ladder overrides for group/channel pricing cards.
+	// Threshold 0 explicitly disables long-context multipliers for this entry.
+	LongContextInputThreshold     *int     `json:"long_context_input_threshold,omitempty"`
+	LongContextThresholdInclusive *bool    `json:"long_context_threshold_inclusive,omitempty"`
+	LongContextInputMultiplier    *float64 `json:"long_context_input_multiplier,omitempty"`
+	LongContextOutputMultiplier   *float64 `json:"long_context_output_multiplier,omitempty"`
 	ImageInputPrice              *float64             `json:"image_input_price"`
 	ImageOutputPrice             *float64             `json:"image_output_price"`
 	PerRequestPrice              *float64             `json:"per_request_price"`
