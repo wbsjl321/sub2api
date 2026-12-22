@@ -438,9 +438,7 @@ function buildRechargeNavItem(): NavItem[] {
   const isRedeem = unifiedRechargePath.value === '/redeem'
   return [{
     path: unifiedRechargePath.value,
-    label: isRedeem
-      ? t('billing.rechargeChannels.redeemTitle')
-      : t('billing.rechargeChannels.onlineTitle'),
+    label: t('billing.rechargeChannels.onlineTitle'),
     icon: isRedeem ? 'i-lucide-gift' : 'i-lucide-credit-card',
     active: isRechargeRouteActive.value,
   }]

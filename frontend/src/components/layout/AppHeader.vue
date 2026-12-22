@@ -180,18 +180,10 @@ const headerRechargeLinks = computed(() => {
   const links: Array<{ to: string; label: string; icon: string; iconClass: string }> = []
   links.push({
     to: '/redeem',
-    label: headerT('billing.useRedeemCode', '兑换码'),
-    icon: 'i-lucide-gift',
-    iconClass: 'text-violet-600 dark:text-violet-400',
+    label: headerT('billing.rechargeChannels.onlineTitle', '在线充值'),
+    icon: 'i-lucide-credit-card',
+    iconClass: 'text-primary',
   })
-  if (appStore.cachedPublicSettings?.payment_enabled !== false) {
-    links.push({
-      to: '/purchase',
-      label: headerT('billing.rechargeChannels.onlineTitle', '在线充值'),
-      icon: 'i-lucide-credit-card',
-      iconClass: 'text-primary',
-    })
-  }
   if (appStore.cachedPublicSettings?.crypto_enabled === true) {
     links.push({
       to: '/deposit',

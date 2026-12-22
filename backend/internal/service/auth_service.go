@@ -1989,8 +1989,7 @@ func (s *AuthService) HashPassword(password string) (string, error) {
 
 // CheckPassword 验证密码是否匹配
 func (s *AuthService) CheckPassword(password, hashedPassword string) bool {
-	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-	return err == nil
+	return VerifyPasswordHash(password, hashedPassword)
 }
 
 // checkPasswordWithTimingEqualization 校验密码；失败时若库里哈希缺失/损坏（bcrypt
