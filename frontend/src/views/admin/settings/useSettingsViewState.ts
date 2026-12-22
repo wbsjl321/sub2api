@@ -1056,6 +1056,8 @@ export function useSettingsViewState() {
     payment_cancel_rate_limit_window_mode: "rolling",
     payment_alipay_force_qrcode: false,
     payment_alipay_mobile_precreate_deep_link: false,
+    payment_auto_refund_enabled: false,
+    payment_auto_refund_max_amount: 0,
     invoice_enabled: false,
     invoice_api_base_url: "",
     invoice_api_key: "",
@@ -1290,6 +1292,9 @@ export function useSettingsViewState() {
     balance_low_notify_enabled: false,
     balance_low_notify_threshold: 0,
     balance_low_notify_recharge_url: "",
+    balance_low_notify_cooldown_minutes: 30,
+    balance_low_notify_runway_enabled: true,
+    balance_low_notify_runway_tiers: "60,30,20,10,5",
     subscription_expiry_notify_enabled: true,
     account_quota_notify_enabled: false,
     account_quota_notify_emails: [] as NotifyEmailEntry[],
@@ -1307,8 +1312,8 @@ export function useSettingsViewState() {
     affiliate_enabled: false,
     // Teams collaboration feature switch
     teams_enabled: true,
-    // Subsite feature switch
-    subsite_enabled: true,
+    // Subsite feature switch (opt-in, default false)
+    subsite_enabled: false,
     // AI tools & user profile feature switches
     ai_tools_enabled: true,
     personal_api_key_enabled: true,
@@ -2471,6 +2476,14 @@ export function useSettingsViewState() {
       settings.account_scheduling_thresholds,
     );
     form.backend_mode_enabled = settings.backend_mode_enabled;
+    form.payment_auto_refund_enabled =
+      settings.payment_auto_refund_enabled === true;
+    form.payment_auto_refund_max_amount =
+      typeof settings.payment_auto_refund_max_amount === "number" &&
+      Number.isFinite(settings.payment_auto_refund_max_amount) &&
+      settings.payment_auto_refund_max_amount >= 0
+        ? settings.payment_auto_refund_max_amount
+        : 0;
     form.zero_output_client_cancel_default_policy = normalizeZeroOutputEffectivePolicy(
       settings.zero_output_client_cancel_default_policy,
       "bill_after_accepted",
@@ -3124,6 +3137,12 @@ export function useSettingsViewState() {
         payment_alipay_force_qrcode: form.payment_alipay_force_qrcode,
         payment_alipay_mobile_precreate_deep_link:
           form.payment_alipay_mobile_precreate_deep_link,
+        payment_auto_refund_enabled: Boolean(form.payment_auto_refund_enabled),
+        payment_auto_refund_max_amount:
+          Number.isFinite(Number(form.payment_auto_refund_max_amount)) &&
+          Number(form.payment_auto_refund_max_amount) >= 0
+            ? Number(form.payment_auto_refund_max_amount)
+            : 0,
         // Invoice integration configuration
         invoice_enabled: form.invoice_enabled,
         invoice_api_base_url: form.invoice_api_base_url.trim(),
@@ -3181,10 +3200,16 @@ export function useSettingsViewState() {
           form.openai_advanced_scheduler_weight_session_sticky.trim(),
         // 余额、订阅到期与账号限额通知
         balance_low_notify_enabled: form.balance_low_notify_enabled,
-        balance_low_notify_threshold:
-          Number(form.balance_low_notify_threshold) || 0,
-        balance_low_notify_recharge_url: (form.balance_low_notify_recharge_url =
-          form.balance_low_notify_recharge_url || currentOrigin),
+        balance_low_notify_threshold: Math.max(0, Number(form.balance_low_notify_threshold) || 0),
+        balance_low_notify_recharge_url:
+          (form.balance_low_notify_recharge_url || "").trim() || currentOrigin,
+        balance_low_notify_cooldown_minutes: Math.min(
+          1440,
+          Math.max(30, Math.round(Number(form.balance_low_notify_cooldown_minutes) || 30)),
+        ),
+        balance_low_notify_runway_enabled: form.balance_low_notify_runway_enabled !== false,
+        balance_low_notify_runway_tiers:
+          (form.balance_low_notify_runway_tiers || "").trim() || "60,30,20,10,5",
         subscription_expiry_notify_enabled:
           form.subscription_expiry_notify_enabled,
         account_quota_notify_enabled: form.account_quota_notify_enabled,
@@ -3426,6 +3451,22 @@ export function useSettingsViewState() {
         appStore.showError(t("admin.settings.registration.emailSuffixWhitelistInvalidError"));
         return;
       }
+      const rawAutoRefundMaxAmount: unknown = form.payment_auto_refund_max_amount;
+      const autoRefundMaxAmountEmpty =
+        rawAutoRefundMaxAmount === null ||
+        rawAutoRefundMaxAmount === undefined ||
+        (typeof rawAutoRefundMaxAmount === "string" && rawAutoRefundMaxAmount.trim() === "");
+      const normalizedAutoRefundMaxAmount = autoRefundMaxAmountEmpty
+        ? 0
+        : Number(rawAutoRefundMaxAmount);
+      if (
+        !Number.isFinite(normalizedAutoRefundMaxAmount) ||
+        normalizedAutoRefundMaxAmount < 0
+      ) {
+        appStore.showError(t("payment.errors.INVALID_AUTO_REFUND_MAX_AMOUNT"));
+        return;
+      }
+      form.payment_auto_refund_max_amount = normalizedAutoRefundMaxAmount;
       const payload = buildSettingsPayload();
 
       const changedPayload = Object.fromEntries(
@@ -3574,6 +3615,12 @@ export function useSettingsViewState() {
         (error as { reason?: string })?.reason === "STEP_UP_ENABLE_REQUIRES_TOTP"
       ) {
         appStore.showError(t("admin.settings.security.stepUpEnableRequiresTotp"));
+        return;
+      }
+      if (
+        (error as { reason?: string })?.reason === "INVALID_AUTO_REFUND_MAX_AMOUNT"
+      ) {
+        appStore.showError(t("payment.errors.INVALID_AUTO_REFUND_MAX_AMOUNT"));
         return;
       }
       appStore.showError(

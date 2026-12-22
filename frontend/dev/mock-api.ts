@@ -40,10 +40,10 @@ import type {
   ContentModerationConfig,
   ContentModerationRuntimeStatus,
 } from '../src/api/admin/riskControl'
-import type { UpstreamMonitorOverview } from '../src/api/admin/upstreamMonitor'
 import type { ConnectionTrace } from '../src/api/admin/usageConnections'
 import type { OpsErrorDetail } from '../src/api/admin/ops'
 import { operationsPreviewRead } from './operations-fixtures'
+import { createUpstreamMonitorMock } from './upstream-monitor-mock'
 
 const DEMO_RELEASE_CHANGELOG = {
   published_at: '2026-12-16',
@@ -269,9 +269,6 @@ const EMPTY_PAGE_ROUTES = new Set([
   '/api/v1/admin/promo-codes',
   '/api/v1/admin/audit-logs',
   '/api/v1/admin/risk-control/logs',
-  '/api/v1/admin/upstream-monitor/accounts',
-  '/api/v1/admin/upstream-monitor/rate-changes',
-  '/api/v1/admin/upstream-monitor/alerts',
   '/api/v1/admin/ops/system-logs',
   '/api/v1/user/security/events',
 ])
@@ -281,7 +278,6 @@ const EMPTY_ITEMS_ROUTES = new Set([
   '/api/v1/admin/settings/ip-risk/bans',
   '/api/v1/admin/settings/ip-risk/anonymous-bans',
   '/api/v1/admin/excel-grants',
-  '/api/v1/admin/upstream-monitor/alert-rules',
 ])
 
 const EMPTY_DATA_ARRAY_ROUTES = new Set([
@@ -308,6 +304,7 @@ export function createMockApi(now = new Date()) {
   const data = createFixtures(now)
   const subsiteMock = createSubsiteMock(now, data.user, data.groups, data.affiliateDetail)
   const teamsMock = createTeamsMock(now, data.user, data.groups, data.adminUsers)
+  const upstreamMonitorMock = createUpstreamMonitorMock(now)
   const customUsageConfigs = new Map<number, CustomUsageConfig>()
   const customUsageCache = new Map<number, CustomUsageResult>()
   let demoModelWhitelistAutoSyncSettings = { enabled: true, default_interval_hours: 6 }
@@ -1817,7 +1814,6 @@ export function createMockApi(now = new Date()) {
     '/api/v1/admin/system/check-updates': { current_version: 'local-preview', latest_version: 'local-preview', has_update: false, cached: true, build_type: 'source' },
     '/api/v1/admin/risk-control/config': { engine: 'openai', enabled: false, mode: 'off', base_url: 'https://api.openai.com', model: 'omni-moderation-latest', proxy_id: null, api_key_configured: false, api_key_masked: '', api_key_count: 0, api_key_masks: [], api_key_statuses: [], timeout_ms: 3000, sample_rate: 100, all_groups: true, group_ids: [], record_non_hits: false, thresholds: {}, worker_count: 4, queue_size: 32768, block_status: 403, block_message: 'Content rejected by moderation policy', email_on_hit: false, auto_ban_enabled: false, ban_threshold: 10, violation_window_hours: 720, retry_count: 2, hit_retention_days: 180, non_hit_retention_days: 3, pre_hash_check_enabled: false, blocked_keywords: [], keyword_blocking_mode: 'keyword_and_api', model_filter: { type: 'all', models: [] }, cyber_policy_exclude_from_ban_count: true } satisfies ContentModerationConfig,
     '/api/v1/admin/risk-control/status': { engine: 'openai', enabled: false, risk_control_enabled: true, mode: 'off', keyword_blocking_mode: 'keyword_and_api', worker_count: 4, max_workers: 8, active_workers: 0, idle_workers: 4, queue_size: 32768, queue_length: 0, queue_usage_percent: 0, enqueued: 0, dropped: 0, processed: 0, errors: 0, pre_block_active: 0, pre_block_checked: 0, pre_block_allowed: 0, pre_block_blocked: 0, pre_block_errors: 0, pre_block_avg_latency_ms: 0, pre_block_api_key_active: 0, pre_block_api_key_available_count: 0, pre_block_api_key_total_calls: 0, pre_block_api_key_loads: [], api_key_statuses: [], flagged_hash_count: 0, last_cleanup_deleted_hit: 0, last_cleanup_deleted_non_hit: 0 } satisfies ContentModerationRuntimeStatus,
-    '/api/v1/admin/upstream-monitor/overview': { generated_at: data.now, total_accounts: 0, with_balance: 0, healthy: 0, stale: 0, failed: 0, unsupported: 0, rate_known: 0, rate_changes_24h: 0, currencies: [], attention: [], last_sample_at: null, spend: [], open_alerts: 0 } satisfies UpstreamMonitorOverview,
     '/api/v1/admin/crypto/security/status': { enabled: true, feature_enabled: true, can_setup: true, read_only: false },
     '/api/v1/admin/crypto/wallet/status': { data: { ok: true, configured: true, ready: true, enabled: true, signer_locked: false } satisfies WalletStatus },
     '/api/v1/admin/crypto/wallet/security': { enabled: true, initialized: true, locked: false, deposits_paused: false, alert_pending: false } satisfies WalletSecurityStatus,
@@ -2347,6 +2343,8 @@ export function createMockApi(now = new Date()) {
       }
       const teamsResult = teamsMock.handle(method, path, query, body)
       if (teamsResult !== undefined) return teamsResult
+      const upstreamMonitorResult = upstreamMonitorMock.handle(method, path, query, body)
+      if (upstreamMonitorResult !== undefined) return upstreamMonitorResult
       if (method === 'GET') {
         const operations = operationsPreviewRead(path, query, now.toISOString())
         if (operations !== undefined) return operations
@@ -2602,9 +2600,6 @@ export function createMockApi(now = new Date()) {
         if (path === '/api/v1/admin/proxies') return page(data.adminProxies, query)
         if (path === '/api/v1/admin/usage/connections') {
           return { items: [] as ConnectionTrace[], has_more: false, page: integer(query.get('page'), 1, 1_000_000), page_size: integer(query.get('page_size'), 20, 100), retention_days: 7 }
-        }
-        if (path === '/api/v1/admin/upstream-monitor/trend') {
-          return { days: integer(query.get('days'), 7, 90), points: [] }
         }
         // Admin crypto endpoints: security + signer endpoints use the standard envelope,
         // while legacy crypto endpoints return `{ data: ... }` because `admin/crypto.ts` reads `data.data`.
@@ -3748,6 +3743,96 @@ export function createMockApi(now = new Date()) {
               frozen_amount: data.affiliateDetail.aff_frozen_quota,
               available_amount: data.affiliateDetail.aff_quota,
             },
+          }
+        }
+        if (path === '/api/v1/user/balance-notify/status') {
+          const demoState = (query.get('demo_state') || 'tracking').trim()
+          const tiers = [60, 30, 20, 10, 5]
+          const totalRecharged = Number(data.user.total_recharged ?? 320)
+          const thresholdType = data.user.balance_notify_threshold_type === 'percentage' ? 'percentage' : 'fixed'
+          const sysDefault = Number(settings.balance_low_notify_threshold ?? 20)
+          const customThreshold = data.user.balance_notify_threshold ?? null
+          const rawThr = customThreshold && customThreshold > 0 ? customThreshold : sysDefault
+          const effectiveThreshold = thresholdType === 'percentage' && totalRecharged > 0
+            ? Math.round((totalRecharged * rawThr) / 100 * 100) / 100
+            : rawThr
+          const nowMs = Date.now()
+          const presets: Record<string, {
+            balance: number
+            burn: number
+            s10: number
+            s60: number
+            buckets: number
+            eta: number | null
+            cooldownSec: number
+            status: string
+            sent: number[]
+            skipped: number[]
+          }> = {
+            idle: { balance: data.user.balance, burn: 0, s10: 0, s60: 0.12, buckets: 2, eta: null, cooldownSec: 0, status: 'idle', sent: [], skipped: [] },
+            warming_up: { balance: data.user.balance, burn: 0, s10: 0.03, s60: 0.03, buckets: 1, eta: null, cooldownSec: 0, status: 'warming_up', sent: [], skipped: [] },
+            tracking: { balance: data.user.balance, burn: 28.4, s10: 5.1, s60: 26.8, buckets: 41, eta: 44.5, cooldownSec: 0, status: 'tracking', sent: [60], skipped: [] },
+            critical: { balance: 3.65, burn: 27.2, s10: 4.8, s60: 24.5, buckets: 38, eta: 8.1, cooldownSec: 1120, status: 'critical', sent: [10], skipped: [60, 30, 20] },
+            below_threshold: { balance: 14.2, burn: 6.4, s10: 1.2, s60: 6.1, buckets: 19, eta: 133, cooldownSec: 1460, status: 'below_threshold', sent: [], skipped: [] },
+            exhausted: { balance: 0, burn: 18.5, s10: 2.9, s60: 17.6, buckets: 33, eta: 0, cooldownSec: 1620, status: 'exhausted', sent: [], skipped: [] },
+          }
+          const preset = presets[demoState] || presets.tracking!
+          return {
+            enabled: Boolean(data.user.balance_notify_enabled ?? true),
+            global_enabled: Boolean(settings.balance_low_notify_enabled ?? true),
+            balance: preset.balance,
+            total_recharged: totalRecharged,
+            threshold_type: thresholdType,
+            custom_threshold: customThreshold,
+            system_default_threshold: sysDefault,
+            effective_threshold: effectiveThreshold,
+            cooldown_minutes: Math.max(30, Number(settings.balance_low_notify_cooldown_minutes ?? 30)),
+            cooldown_until: preset.cooldownSec > 0 ? new Date(nowMs + preset.cooldownSec * 1000).toISOString() : null,
+            cooldown_remaining_seconds: preset.cooldownSec,
+            runway_enabled: settings.balance_low_notify_runway_enabled !== false,
+            runway_tiers: tiers,
+            burn_rate_per_hour: preset.burn,
+            spend_10m: preset.s10,
+            spend_60m: preset.s60,
+            active_buckets_60m: preset.buckets,
+            eta_minutes: preset.eta,
+            status: preset.status,
+            active_tiers: tiers.map((tier) => ({
+              tier_minutes: tier,
+              status: preset.sent.includes(tier)
+                ? 'sent'
+                : preset.skipped.includes(tier)
+                  ? 'superseded'
+                  : 'pending',
+              sent_at: preset.sent.includes(tier) ? new Date(nowMs - 4 * 60_000).toISOString() : null,
+            })),
+            channels: {
+              email: {
+                global_enabled: true,
+                configured: Boolean(data.user.email),
+                enabled: Boolean(data.user.balance_notify_enabled ?? true) && Boolean(data.user.email),
+                ready: Boolean(data.user.balance_notify_enabled ?? true) && Boolean(data.user.email),
+              },
+              bark: {
+                global_enabled: settings.bark_notify_enabled !== false,
+                configured: demoBarkSettings.configured,
+                enabled: demoBarkSettings.enabled,
+                ready: settings.bark_notify_enabled !== false && demoBarkSettings.configured && demoBarkSettings.enabled,
+              },
+              feishu: {
+                global_enabled: settings.feishu_notify_enabled !== false,
+                configured: demoNotifyChannels.feishu.configured,
+                enabled: demoNotifyChannels.feishu.enabled,
+                ready: settings.feishu_notify_enabled !== false && demoNotifyChannels.feishu.configured && demoNotifyChannels.feishu.enabled,
+              },
+              wecom: {
+                global_enabled: settings.wecom_notify_enabled !== false,
+                configured: demoNotifyChannels.wecom.configured,
+                enabled: demoNotifyChannels.wecom.enabled,
+                ready: settings.wecom_notify_enabled !== false && demoNotifyChannels.wecom.configured && demoNotifyChannels.wecom.enabled,
+              },
+            },
+            updated_at: new Date(nowMs).toISOString(),
           }
         }
         if (path === '/api/v1/user/bark') return { data: { ...demoBarkSettings } }
@@ -5188,10 +5273,22 @@ export function createMockApi(now = new Date()) {
         }
         if ('avatar_url' in body) data.user.avatar_url = typeof body.avatar_url === 'string' && body.avatar_url ? body.avatar_url : null
         if ('balance_notify_enabled' in body) data.user.balance_notify_enabled = body.balance_notify_enabled === true
+        if ('balance_notify_threshold_type' in body) {
+          const tType = typeof body.balance_notify_threshold_type === 'string' ? body.balance_notify_threshold_type.trim().toLowerCase() : ''
+          if (tType !== '' && tType !== 'fixed' && tType !== 'percentage') {
+            throw new PreviewError(400, 'balance_notify_threshold_type must be fixed or percentage')
+          }
+          data.user.balance_notify_threshold_type = (tType || 'fixed') as 'fixed' | 'percentage'
+        }
         if ('balance_notify_threshold' in body) {
           const threshold = body.balance_notify_threshold
-          if (threshold !== null && (typeof threshold !== 'number' || threshold < 0)) throw new PreviewError(422, '演示提醒阈值无效')
-          data.user.balance_notify_threshold = threshold as number | null
+          if (threshold !== null && (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0)) {
+            throw new PreviewError(400, '演示提醒阈值无效')
+          }
+          if (threshold !== null && data.user.balance_notify_threshold_type === 'percentage' && threshold > 100) {
+            throw new PreviewError(400, '百分比阈值须在 0 至 100 之间')
+          }
+          data.user.balance_notify_threshold = (threshold === 0 ? null : threshold) as number | null
         }
         data.user.updated_at = now.toISOString()
         return data.user

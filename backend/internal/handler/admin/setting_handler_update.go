@@ -320,6 +320,9 @@ type UpdateSettingsRequest struct {
 	BalanceLowNotifyEnabled         *bool                   `json:"balance_low_notify_enabled"`
 	BalanceLowNotifyThreshold       *float64                `json:"balance_low_notify_threshold"`
 	BalanceLowNotifyRechargeURL     *string                 `json:"balance_low_notify_recharge_url"`
+	BalanceLowNotifyCooldownMinutes *int                    `json:"balance_low_notify_cooldown_minutes"`
+	BalanceLowNotifyRunwayEnabled   *bool                   `json:"balance_low_notify_runway_enabled"`
+	BalanceLowNotifyRunwayTiers     *string                 `json:"balance_low_notify_runway_tiers"`
 	SubscriptionExpiryNotifyEnabled *bool                   `json:"subscription_expiry_notify_enabled"`
 	AccountQuotaNotifyEnabled       *bool                   `json:"account_quota_notify_enabled"`
 	AccountQuotaNotifyEmails        *[]dto.NotifyEmailEntry `json:"account_quota_notify_emails"`
@@ -354,6 +357,9 @@ type UpdateSettingsRequest struct {
 	PaymentAlipayForceQRCode *bool `json:"payment_alipay_force_qrcode"`
 	// Use Alipay face-to-face precreate and an app deep link on mobile clients.
 	PaymentAlipayMobilePrecreateDeepLink *bool `json:"payment_alipay_mobile_precreate_deep_link"`
+	// Admin-controlled automatic refund switch and optional per-order cap (0 = no cap).
+	PaymentAutoRefundEnabled   *bool    `json:"payment_auto_refund_enabled"`
+	PaymentAutoRefundMaxAmount *float64 `json:"payment_auto_refund_max_amount"`
 
 	// Invoice integration configuration (default disabled; main-site only).
 	InvoiceEnabled             *bool    `json:"invoice_enabled"`
@@ -1981,6 +1987,31 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}
 	}
 
+	if req.BalanceLowNotifyThreshold != nil {
+		if err := service.ValidateBalanceLowNotifyThreshold(*req.BalanceLowNotifyThreshold); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+	if req.BalanceLowNotifyRechargeURL != nil {
+		if err := service.ValidateBalanceLowNotifyRechargeURL(*req.BalanceLowNotifyRechargeURL); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+	if req.BalanceLowNotifyCooldownMinutes != nil {
+		if err := service.ValidateBalanceLowNotifyCooldownMinutes(*req.BalanceLowNotifyCooldownMinutes); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+	if req.BalanceLowNotifyRunwayTiers != nil {
+		if _, err := service.ValidateAndNormalizeRunwayTiersCSV(*req.BalanceLowNotifyRunwayTiers); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+
 	settings := &service.SystemSettings{
 		// 系统全局 platform quota 默认值（整体替换语义）
 		DefaultPlatformQuotas:       req.DefaultPlatformQuotas,
@@ -2501,9 +2532,29 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}(),
 		BalanceLowNotifyRechargeURL: func() string {
 			if req.BalanceLowNotifyRechargeURL != nil {
-				return *req.BalanceLowNotifyRechargeURL
+				return strings.TrimSpace(*req.BalanceLowNotifyRechargeURL)
 			}
 			return previousSettings.BalanceLowNotifyRechargeURL
+		}(),
+		BalanceLowNotifyCooldownMinutes: func() int {
+			if req.BalanceLowNotifyCooldownMinutes != nil {
+				return *req.BalanceLowNotifyCooldownMinutes
+			}
+			return service.ClampBalanceLowCooldownMinutes(previousSettings.BalanceLowNotifyCooldownMinutes)
+		}(),
+		BalanceLowNotifyRunwayEnabled: func() bool {
+			if req.BalanceLowNotifyRunwayEnabled != nil {
+				return *req.BalanceLowNotifyRunwayEnabled
+			}
+			return previousSettings.BalanceLowNotifyRunwayEnabled
+		}(),
+		BalanceLowNotifyRunwayTiers: func() string {
+			if req.BalanceLowNotifyRunwayTiers != nil {
+				if normalized, err := service.ValidateAndNormalizeRunwayTiersCSV(*req.BalanceLowNotifyRunwayTiers); err == nil {
+					return normalized
+				}
+			}
+			return service.FormatRunwayTiersCSV(service.ParseRunwayTiersCSV(previousSettings.BalanceLowNotifyRunwayTiers))
 		}(),
 		SubscriptionExpiryNotifyEnabled: func() bool {
 			if req.SubscriptionExpiryNotifyEnabled != nil {
@@ -2753,6 +2804,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			CancelRateLimitMode:           req.PaymentCancelRateLimitMode,
 			AlipayForceQRCode:             req.PaymentAlipayForceQRCode,
 			AlipayMobilePrecreateDeepLink: req.PaymentAlipayMobilePrecreateDeepLink,
+			AutoRefundEnabled:             req.PaymentAutoRefundEnabled,
+			AutoRefundMaxAmount:           req.PaymentAutoRefundMaxAmount,
 		}
 		if err := h.paymentConfigService.UpdatePaymentConfig(c.Request.Context(), paymentReq); err != nil {
 			response.ErrorFrom(c, err)
@@ -3054,6 +3107,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		BalanceLowNotifyEnabled:                                updatedSettings.BalanceLowNotifyEnabled,
 		BalanceLowNotifyThreshold:                              updatedSettings.BalanceLowNotifyThreshold,
 		BalanceLowNotifyRechargeURL:                            updatedSettings.BalanceLowNotifyRechargeURL,
+		BalanceLowNotifyCooldownMinutes:                        updatedSettings.BalanceLowNotifyCooldownMinutes,
+		BalanceLowNotifyRunwayEnabled:                          updatedSettings.BalanceLowNotifyRunwayEnabled,
+		BalanceLowNotifyRunwayTiers:                            updatedSettings.BalanceLowNotifyRunwayTiers,
 		SubscriptionExpiryNotifyEnabled:                        updatedSettings.SubscriptionExpiryNotifyEnabled,
 		AccountQuotaNotifyEnabled:                              updatedSettings.AccountQuotaNotifyEnabled,
 		AccountQuotaNotifyEmails:                               dto.NotifyEmailEntriesFromService(updatedSettings.AccountQuotaNotifyEmails),
@@ -3081,6 +3137,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		PaymentCancelRateLimitMode:                             updatedPaymentCfg.CancelRateLimitMode,
 		PaymentAlipayForceQRCode:                               updatedPaymentCfg.AlipayForceQRCode,
 		PaymentAlipayMobilePrecreateDeepLink:                   updatedPaymentCfg.AlipayMobilePrecreateDeepLink,
+		PaymentAutoRefundEnabled:                               updatedPaymentCfg.AutoRefundEnabled,
+		PaymentAutoRefundMaxAmount:                             updatedPaymentCfg.AutoRefundMaxAmount,
 		InvoiceEnabled:                                         updatedInvoiceCfg.Enabled,
 		InvoiceAPIBaseURL:                                      updatedInvoiceCfg.APIBaseURL,
 		InvoiceAPIKeyConfigured:                                updatedInvoiceCfg.APIKeyConfigured,
@@ -3173,7 +3231,8 @@ func hasPaymentFields(req UpdateSettingsRequest) bool {
 		req.PaymentHelpText != nil || req.PaymentCancelRateLimitEnabled != nil ||
 		req.PaymentCancelRateLimitMax != nil || req.PaymentCancelRateLimitWindow != nil ||
 		req.PaymentCancelRateLimitUnit != nil || req.PaymentCancelRateLimitMode != nil ||
-		req.PaymentAlipayForceQRCode != nil || req.PaymentAlipayMobilePrecreateDeepLink != nil
+		req.PaymentAlipayForceQRCode != nil || req.PaymentAlipayMobilePrecreateDeepLink != nil ||
+		req.PaymentAutoRefundEnabled != nil || req.PaymentAutoRefundMaxAmount != nil
 }
 
 func hasInvoiceFields(req UpdateSettingsRequest) bool {

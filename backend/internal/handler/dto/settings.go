@@ -379,6 +379,9 @@ type SystemSettings struct {
 	PaymentAlipayForceQRCode bool `json:"payment_alipay_force_qrcode"`
 	// Use Alipay face-to-face precreate and an app deep link on mobile clients.
 	PaymentAlipayMobilePrecreateDeepLink bool `json:"payment_alipay_mobile_precreate_deep_link"`
+	// Admin-controlled automatic refund switch and optional per-order cap (0 = no cap).
+	PaymentAutoRefundEnabled   bool    `json:"payment_auto_refund_enabled"`
+	PaymentAutoRefundMaxAmount float64 `json:"payment_auto_refund_max_amount"`
 
 	// Invoice integration configuration (default disabled; main-site only).
 	InvoiceEnabled                 bool    `json:"invoice_enabled"`
@@ -395,6 +398,9 @@ type SystemSettings struct {
 	BalanceLowNotifyEnabled         bool               `json:"balance_low_notify_enabled"`
 	BalanceLowNotifyThreshold       float64            `json:"balance_low_notify_threshold"`
 	BalanceLowNotifyRechargeURL     string             `json:"balance_low_notify_recharge_url"`
+	BalanceLowNotifyCooldownMinutes int                `json:"balance_low_notify_cooldown_minutes"`
+	BalanceLowNotifyRunwayEnabled   bool               `json:"balance_low_notify_runway_enabled"`
+	BalanceLowNotifyRunwayTiers     string             `json:"balance_low_notify_runway_tiers"`
 	SubscriptionExpiryNotifyEnabled bool               `json:"subscription_expiry_notify_enabled"`
 	AccountQuotaNotifyEnabled       bool               `json:"account_quota_notify_enabled"`
 	AccountQuotaNotifyEmails        []NotifyEmailEntry `json:"account_quota_notify_emails"`
@@ -546,12 +552,15 @@ type PublicSettings struct {
 	CodexClientVersion                  string                   `json:"codex_client_version"`
 	// 服务器全局时区（IANA 名称与当前 UTC 偏移，如 "Asia/Shanghai" / "+08:00"）。
 	// 高峰时段等按服务器本地时间判定的窗口，前端展示时据此标注，避免用户按浏览器本地时间误读。
-	ServerTimezone              string  `json:"server_timezone"`
-	ServerUTCOffset             string  `json:"server_utc_offset"`
-	BalanceLowNotifyEnabled     bool    `json:"balance_low_notify_enabled"`
-	AccountQuotaNotifyEnabled   bool    `json:"account_quota_notify_enabled"`
-	BalanceLowNotifyThreshold   float64 `json:"balance_low_notify_threshold"`
-	BalanceLowNotifyRechargeURL string  `json:"balance_low_notify_recharge_url"`
+	ServerTimezone                  string  `json:"server_timezone"`
+	ServerUTCOffset                 string  `json:"server_utc_offset"`
+	BalanceLowNotifyEnabled         bool    `json:"balance_low_notify_enabled"`
+	AccountQuotaNotifyEnabled       bool    `json:"account_quota_notify_enabled"`
+	BalanceLowNotifyThreshold       float64 `json:"balance_low_notify_threshold"`
+	BalanceLowNotifyRechargeURL     string  `json:"balance_low_notify_recharge_url"`
+	BalanceLowNotifyCooldownMinutes int     `json:"balance_low_notify_cooldown_minutes"`
+	BalanceLowNotifyRunwayEnabled   bool    `json:"balance_low_notify_runway_enabled"`
+	BalanceLowNotifyRunwayTiers     string  `json:"balance_low_notify_runway_tiers"`
 
 	ChannelMonitorEnabled         bool `json:"channel_monitor_enabled"`
 	ChannelMonitorHideThroughput  bool `json:"channel_monitor_hide_throughput"`

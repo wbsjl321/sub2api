@@ -835,7 +835,7 @@ func TestAdminSubsiteHandler_SelfApplyConfigAndApplicationReview(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/subsites/config", nil))
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Contains(t, w.Body.String(), `"self_apply_enabled":true`)
+	require.Contains(t, w.Body.String(), `"self_apply_enabled":false`)
 	require.Contains(t, w.Body.String(), `"min_total_recharged":1000`)
 	require.Contains(t, w.Body.String(), `"balance_fee":188`)
 
@@ -847,10 +847,10 @@ func TestAdminSubsiteHandler_SelfApplyConfigAndApplicationReview(t *testing.T) {
 
 	// 3. PUT /config updates self-apply config without touching cname_target.
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"self_apply_enabled":false,"min_total_recharged":2000,"balance_fee":99}`)))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"self_apply_enabled":true,"min_total_recharged":2000,"balance_fee":99}`)))
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"cname_target":"edge.example.test"`)
-	require.Contains(t, w.Body.String(), `"self_apply_enabled":false`)
+	require.Contains(t, w.Body.String(), `"self_apply_enabled":true`)
 	require.Contains(t, w.Body.String(), `"min_total_recharged":2000`)
 	require.Contains(t, w.Body.String(), `"balance_fee":99`)
 
@@ -915,10 +915,10 @@ func TestAdminSubsiteHandler_SelfApplyConfigAndApplicationReview(t *testing.T) {
 	settingRepo.writeErr = errors.New("write failed")
 	settingRepo.mu.Unlock()
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"cname_target":"new-edge.example.test","self_apply_enabled":true,"balance_fee":300}`)))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"cname_target":"new-edge.example.test","self_apply_enabled":false,"balance_fee":300}`)))
 	require.NotEqual(t, http.StatusOK, w.Code)
 	require.Equal(t, "edge.example.test", settingRepo.values[service.SettingKeySubsiteCnameTarget])
-	require.Equal(t, "false", settingRepo.values[service.SettingKeySubsiteSelfApplyEnabled])
+	require.Equal(t, "true", settingRepo.values[service.SettingKeySubsiteSelfApplyEnabled])
 	require.Equal(t, "99", settingRepo.values[service.SettingKeySubsiteApplyBalanceFee])
 }
 
@@ -968,6 +968,23 @@ func TestSubsiteHandler_Config_WildcardBaseDomainsValidationAndPersistence(t *te
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"wildcard_base_domains":["sites.neutral-sub.net"]`)
 	require.Contains(t, w.Body.String(), `"wildcard_max_per_subsite":2`)
+
+	// Rejects reserved prefix for unconfigured base domain.
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"wildcard_reserved_prefixes":{"unconfigured.net":["shop"]}}`)))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Contains(t, w.Body.String(), "INVALID_WILDCARD_RESERVED_PREFIXES")
+
+	// Saves per-base reserved prefixes (normalized lowercase & deduped) and echoes them on GET.
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/admin/subsites/config", bytes.NewBufferString(`{"wildcard_reserved_prefixes":{"sites.neutral-sub.net":["Shop","shop","vip"]}}`)))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"wildcard_reserved_prefixes":{"sites.neutral-sub.net":["shop","vip"]}`)
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/subsites/config", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"wildcard_reserved_prefixes":{"sites.neutral-sub.net":["shop","vip"]}`)
 }
 
 func TestSubsiteHandler_UpdatePolicy_TogglesAllowOnlineBalanceClawback(t *testing.T) {
@@ -1124,4 +1141,28 @@ func TestSubsiteHandler_Config_DefaultRebateModeAndFreezeDays(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"rebate_mode":"spread_only"`)
 	require.Contains(t, w.Body.String(), `"commission_freeze_days":14`)
+}
+
+func TestToAdminSubsiteItemDTO_ExposesPaidWithdrawnAndClawbackDeducted(t *testing.T) {
+	h := &SubsiteHandler{}
+	dto := h.toAdminSubsiteItemDTO(service.AdminSubsiteDetailView{
+		Subsite: service.Subsite{
+			ID:          37,
+			OwnerUserID: 288,
+			Status:      service.SubsiteStatusActive,
+			SiteName:    "Subsite 37",
+			RebateMode:  service.SubsiteRebateModeHybrid,
+		},
+		Wallet: service.SubsiteWallet{
+			SubsiteID:           37,
+			AvailableCommission: 10.0,
+			TotalEarned:         10.84,
+			TotalWithdrawn:      0.84,
+			PaidWithdrawn:       0.0,
+			ClawbackDeducted:    0.84,
+		},
+	}, "cname.example.test")
+	require.InDelta(t, 0.84, dto.TotalWithdrawn, 1e-9)
+	require.InDelta(t, 0.0, dto.PaidWithdrawn, 1e-9)
+	require.InDelta(t, 0.84, dto.ClawbackDeducted, 1e-9)
 }

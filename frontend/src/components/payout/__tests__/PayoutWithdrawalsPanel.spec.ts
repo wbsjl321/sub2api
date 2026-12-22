@@ -520,6 +520,7 @@ describe('PayoutWithdrawalsPanel (neutral Tier A shared component)', () => {
     expect(normalizePayoutErrorCode('SUBSITE_WITHDRAWAL_DEBT_EXISTS')).toBe('WITHDRAWAL_DEBT_EXISTS')
     expect(normalizePayoutErrorCode('SUBSITE_PAYOUT_NOT_CONFIGURED')).toBe('PAYOUT_METHOD_NOT_CONFIGURED')
     expect(normalizePayoutErrorCode('SUBSITE_WITHDRAWAL_NOT_PENDING')).toBe('WITHDRAWAL_NOT_CANCELLABLE')
+    expect(normalizePayoutErrorCode('SUBSITE_ALIPAY_QR_DIMENSIONS_TOO_LARGE')).toBe('ALIPAY_QR_DIMENSIONS_TOO_LARGE')
     expect(normalizePayoutErrorCode('AFFILIATE_WALLET_UNIFIED_TO_SUBSITE')).toBe('AFFILIATE_WALLET_UNIFIED')
 
     const requiredErrorKeys = [
@@ -528,6 +529,7 @@ describe('PayoutWithdrawalsPanel (neutral Tier A shared component)', () => {
       'PAYOUT_USDT_ADDRESS_INVALID',
       'ALIPAY_QR_UNSUPPORTED',
       'ALIPAY_QR_INVALID',
+      'ALIPAY_QR_DIMENSIONS_TOO_LARGE',
       'WITHDRAWAL_AMOUNT_INVALID',
       'WITHDRAWAL_AMOUNT_PRECISION',
       'WITHDRAWAL_IDEMPOTENCY_INVALID',
@@ -611,6 +613,72 @@ describe('PayoutWithdrawalsPanel (neutral Tier A shared component)', () => {
     expect(wrapper.get('[data-testid="apply-min-withdrawal-hint"]').text()).toContain('$25.00')
     expect(wrapper.get('[data-testid="apply-amount-error"]').text()).toContain('$25.00')
     expect(wrapper.get('[data-testid="withdrawal-apply-submit-btn"]').attributes('disabled')).toBeDefined()
+
+    wrapper.unmount()
+  })
+
+  it('displays real paid_withdrawn instead of total_withdrawn and shows calm clawback note when clawback_deducted > 0', async () => {
+    const adapter = createMockAdapter({
+      listWithdrawals: vi.fn().mockResolvedValue(
+        makeListResponse({
+          summary: {
+            available_commission: 120.5,
+            frozen_commission: 0,
+            pending_withdrawal: 0,
+            total_withdrawn: 0.84,
+            paid_withdrawn: 0,
+            clawback_deducted: 0.84,
+            debt_balance: 0,
+            min_withdrawal_amount: 10,
+            pending_count: 0,
+          },
+        }),
+      ),
+    })
+
+    const wrapper = mountPanel({
+      adapter,
+      storageScope: 'subsite',
+      showHeaderSummary: true,
+      formIdPrefix: 'subsite',
+    })
+    await flushPromises()
+
+    const kpiCard = wrapper.get('[data-testid="kpi-total-withdrawn"]')
+    expect(kpiCard.text()).toContain('$0.00')
+    const clawbackNote = wrapper.get('[data-testid="kpi-clawback-deducted-note"]')
+    expect(clawbackNote.text()).toContain('$0.84')
+
+    wrapper.unmount()
+  })
+
+  it('falls back safely to total_withdrawn and hides clawback note on legacy backend responses', async () => {
+    const adapter = createMockAdapter({
+      listWithdrawals: vi.fn().mockResolvedValue(
+        makeListResponse({
+          summary: {
+            available_commission: 120.5,
+            frozen_commission: 15,
+            pending_withdrawal: 25,
+            total_withdrawn: 80,
+            debt_balance: 0,
+            min_withdrawal_amount: 10,
+            pending_count: 1,
+          },
+        }),
+      ),
+    })
+
+    const wrapper = mountPanel({
+      adapter,
+      storageScope: 'subsite',
+      showHeaderSummary: true,
+      formIdPrefix: 'subsite',
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="kpi-total-withdrawn"]').text()).toContain('$80.00')
+    expect(wrapper.find('[data-testid="kpi-clawback-deducted-note"]').exists()).toBe(false)
 
     wrapper.unmount()
   })

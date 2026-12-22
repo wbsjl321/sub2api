@@ -744,9 +744,12 @@ const (
 	SettingKeyOpenAIAllowClaudeCodeCodexPlugin = "openai_allow_claude_code_codex_plugin"
 
 	// 余额不足提醒
-	SettingKeyBalanceLowNotifyEnabled     = "balance_low_notify_enabled"      // 全局开关
-	SettingKeyBalanceLowNotifyThreshold   = "balance_low_notify_threshold"    // 默认阈值（USD）
-	SettingKeyBalanceLowNotifyRechargeURL = "balance_low_notify_recharge_url" // 充值页面 URL
+	SettingKeyBalanceLowNotifyEnabled         = "balance_low_notify_enabled"          // 全局开关
+	SettingKeyBalanceLowNotifyThreshold       = "balance_low_notify_threshold"        // 默认阈值（USD）
+	SettingKeyBalanceLowNotifyRechargeURL     = "balance_low_notify_recharge_url"     // 充值页面 URL
+	SettingKeyBalanceLowNotifyCooldownMinutes = "balance_low_notify_cooldown_minutes" // 重复提醒冷却分钟（最低 30，默认 30）
+	SettingKeyBalanceLowNotifyRunwayEnabled   = "balance_low_notify_runway_enabled"   // 预计耗尽阶梯提醒总开关（默认开启）
+	SettingKeyBalanceLowNotifyRunwayTiers     = "balance_low_notify_runway_tiers"     // 预计耗尽提醒档位 CSV（默认 60,30,20,10,5）
 
 	// 订阅到期提醒
 	SettingKeySubscriptionExpiryNotifyEnabled = "subscription_expiry_notify_enabled" // 订阅到期提醒全局开关，默认开启
@@ -796,13 +799,15 @@ const SettingKeySubsiteCnameTarget = "subsite_cname_target"
 
 // Isolated neutral wildcard base-domain provisioning settings for subsites (Issue #1034).
 const (
-	SettingKeySubsiteWildcardBaseDomains   = "subsite_wildcard_base_domains"
-	SettingKeySubsiteWildcardMaxPerSubsite = "subsite_wildcard_max_per_subsite"
+	SettingKeySubsiteWildcardBaseDomains      = "subsite_wildcard_base_domains"
+	SettingKeySubsiteWildcardMaxPerSubsite    = "subsite_wildcard_max_per_subsite"
+	SettingKeySubsiteWildcardReservedPrefixes = "subsite_wildcard_reserved_prefixes"
 
-	SubsiteDefaultWildcardMaxPerSubsite = 1
-	SubsiteMinWildcardMaxPerSubsite     = 1
-	SubsiteMaxWildcardMaxPerSubsite     = 10
-	SubsiteMaxWildcardBaseDomains       = 10
+	SubsiteDefaultWildcardMaxPerSubsite       = 1
+	SubsiteMinWildcardMaxPerSubsite           = 1
+	SubsiteMaxWildcardMaxPerSubsite           = 10
+	SubsiteMaxWildcardBaseDomains             = 10
+	SubsiteMaxWildcardReservedPrefixesPerBase = 200
 )
 
 // Subsite self-application configuration keys and defaults.
@@ -817,7 +822,7 @@ const (
 )
 
 const (
-	SubsiteDefaultSelfApplyEnabled       = true
+	SubsiteDefaultSelfApplyEnabled       = false
 	SubsiteDefaultApplyAutoApprove       = true
 	SubsiteDefaultApplyMinTotalRecharged = 1000.0
 	SubsiteDefaultApplyBalanceFee        = 188.0
@@ -834,10 +839,11 @@ const (
 	TeamsEnabledDefault    = true
 )
 
-// Subsite feature flag key and default (defaults to true for backwards compatibility).
+// Subsite feature flag key and default (opt-in: disabled by default on fresh installs;
+// existing deployments with subsites are preserved via migration 512).
 const (
 	SettingKeySubsiteEnabled = "subsite_enabled"
-	SubsiteEnabledDefault    = true
+	SubsiteEnabledDefault    = false
 )
 
 // Issue #953 feature switches (opt-out defaults to true for backwards compatibility).

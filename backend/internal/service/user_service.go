@@ -419,12 +419,13 @@ const (
 
 // UpdateProfileRequest 更新用户资料请求
 type UpdateProfileRequest struct {
-	Email                  *string  `json:"email"`
-	Username               *string  `json:"username"`
-	AvatarURL              *string  `json:"avatar_url"`
-	Concurrency            *int     `json:"concurrency"`
-	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
-	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
+	Email                      *string  `json:"email"`
+	Username                   *string  `json:"username"`
+	AvatarURL                  *string  `json:"avatar_url"`
+	Concurrency                *int     `json:"concurrency"`
+	BalanceNotifyEnabled       *bool    `json:"balance_notify_enabled"`
+	BalanceNotifyThreshold     *float64 `json:"balance_notify_threshold"`
+	BalanceNotifyThresholdType *string  `json:"balance_notify_threshold_type"`
 }
 
 type UserAvatar struct {
@@ -468,6 +469,7 @@ const userLastActiveTouchL1MaxEntries = 16384
 type UserService struct {
 	userRepo                UserRepository
 	settingRepo             SettingRepository
+	subsiteSecurityReader   SubsiteSecurityReader
 	authCacheInvalidator    APIKeyAuthCacheInvalidator
 	billingCache            BillingCache
 	noEmailCacheInvalidator BalanceNotifyNoEmailCacheInvalidator
@@ -513,6 +515,15 @@ func (s *UserService) SetBalanceNotifyNoEmailCacheInvalidator(inv BalanceNotifyN
 		return
 	}
 	s.noEmailCacheInvalidator = inv
+}
+
+// SetSubsiteSecurityReader attaches the authoritative subsite security config
+// reader so identity binding summaries respect tenant-scoped OAuth settings.
+func (s *UserService) SetSubsiteSecurityReader(reader SubsiteSecurityReader) {
+	if s == nil {
+		return
+	}
+	s.subsiteSecurityReader = reader
 }
 
 // EnableAsyncLastActiveTouch offloads best-effort users.last_active_at updates
@@ -594,7 +605,16 @@ func (s *UserService) GetProfileIdentitySummaries(ctx context.Context, userID in
 }
 
 func (s *UserService) applyExplicitProviderAvailability(ctx context.Context, summaries *UserIdentitySummarySet) {
-	if s == nil || summaries == nil || s.settingRepo == nil {
+	if s == nil || summaries == nil {
+		return
+	}
+
+	if tenant, hasTenant := SubsiteTenantFromContext(ctx); hasTenant && tenant != nil && tenant.IsActive() {
+		s.applySubsiteProviderAvailability(ctx, tenant.ID, summaries)
+		return
+	}
+
+	if s.settingRepo == nil {
 		return
 	}
 
@@ -637,6 +657,125 @@ func (s *UserService) applyExplicitProviderAvailability(ctx context.Context, sum
 		openEnabled, mpEnabled, _ := parseWeChatConnectCapabilitySettings(settings, true, settings[SettingKeyWeChatConnectMode])
 		if !openEnabled && !mpEnabled {
 			disableIdentityBindAction(&summaries.WeChat)
+		}
+	}
+}
+
+func (s *UserService) applySubsiteProviderAvailability(ctx context.Context, subsiteID int64, summaries *UserIdentitySummarySet) {
+	disableAll := func() {
+		disableIdentityBindAction(&summaries.GitHub)
+		disableIdentityBindAction(&summaries.Google)
+		disableIdentityBindAction(&summaries.LinuxDo)
+		disableIdentityBindAction(&summaries.DingTalk)
+		disableIdentityBindAction(&summaries.OIDC)
+		disableIdentityBindAction(&summaries.WeChat)
+	}
+	if s.subsiteSecurityReader == nil || subsiteID <= 0 {
+		disableAll()
+		return
+	}
+	sec, err := s.subsiteSecurityReader.GetPublicSecurity(ctx, subsiteID)
+	if err != nil || sec == nil || sec.AdminDisabledOAuth {
+		disableAll()
+		return
+	}
+
+	var platformSettings map[string]string
+	platformLoaded := false
+	loadPlatformSettings := func() map[string]string {
+		if platformLoaded {
+			return platformSettings
+		}
+		platformLoaded = true
+		if s.settingRepo == nil {
+			return nil
+		}
+		loaded, loadErr := s.settingRepo.GetMultiple(ctx, []string{
+			SettingKeyLinuxDoConnectEnabled,
+			SettingKeyOIDCConnectEnabled,
+			SettingKeyWeChatConnectEnabled,
+			SettingKeyWeChatConnectOpenEnabled,
+			SettingKeyWeChatConnectMPEnabled,
+			SettingKeyWeChatConnectMobileEnabled,
+			SettingKeyWeChatConnectMode,
+			SettingKeyDingTalkConnectEnabled,
+			SettingKeyGitHubOAuthEnabled,
+			SettingKeyGoogleOAuthEnabled,
+		})
+		if loadErr != nil {
+			return nil
+		}
+		platformSettings = loaded
+		return platformSettings
+	}
+	isPlatformExplicitlyDisabled := func(provider string) bool {
+		settings := loadPlatformSettings()
+		if settings == nil {
+			return false
+		}
+		switch provider {
+		case SubsiteOAuthProviderGitHub:
+			raw, ok := settings[SettingKeyGitHubOAuthEnabled]
+			return ok && strings.TrimSpace(raw) != "" && raw != "true"
+		case SubsiteOAuthProviderGoogle:
+			raw, ok := settings[SettingKeyGoogleOAuthEnabled]
+			return ok && strings.TrimSpace(raw) != "" && raw != "true"
+		case SubsiteOAuthProviderLinuxDo:
+			raw, ok := settings[SettingKeyLinuxDoConnectEnabled]
+			return ok && strings.TrimSpace(raw) != "" && raw != "true"
+		case SubsiteOAuthProviderDingTalk:
+			raw, ok := settings[SettingKeyDingTalkConnectEnabled]
+			return ok && strings.TrimSpace(raw) != "" && raw != "true"
+		case SubsiteOAuthProviderOIDC:
+			raw, ok := settings[SettingKeyOIDCConnectEnabled]
+			return ok && strings.TrimSpace(raw) != "" && raw != "true"
+		case SubsiteOAuthProviderWeChat:
+			raw, ok := settings[SettingKeyWeChatConnectEnabled]
+			if !ok || strings.TrimSpace(raw) == "" {
+				return false
+			}
+			if raw != "true" {
+				return true
+			}
+			openEnabled, mpEnabled, _ := parseWeChatConnectCapabilitySettings(settings, true, settings[SettingKeyWeChatConnectMode])
+			return !openEnabled && !mpEnabled
+		default:
+			return true
+		}
+	}
+
+	providers := []struct {
+		key     string
+		summary *UserIdentitySummary
+	}{
+		{SubsiteOAuthProviderGitHub, &summaries.GitHub},
+		{SubsiteOAuthProviderGoogle, &summaries.Google},
+		{SubsiteOAuthProviderLinuxDo, &summaries.LinuxDo},
+		{SubsiteOAuthProviderDingTalk, &summaries.DingTalk},
+		{SubsiteOAuthProviderOIDC, &summaries.OIDC},
+		{SubsiteOAuthProviderWeChat, &summaries.WeChat},
+	}
+	for _, entry := range providers {
+		po, exists := sec.OAuthProviders[entry.key]
+		if !exists {
+			disableIdentityBindAction(entry.summary)
+			continue
+		}
+		switch normalizeSubsiteOAuthMode(po.Mode) {
+		case SubsiteOAuthModeCustom:
+			ready := po.Ready
+			if entry.key == SubsiteOAuthProviderWeChat {
+				ready = po.Ready && (po.OpenEnabled || po.MPEnabled)
+			}
+			if !ready {
+				disableIdentityBindAction(entry.summary)
+			}
+		case SubsiteOAuthModeInheritPlatform:
+			if isPlatformExplicitlyDisabled(entry.key) {
+				disableIdentityBindAction(entry.summary)
+			}
+		default:
+			disableIdentityBindAction(entry.summary)
 		}
 	}
 }
@@ -809,13 +948,32 @@ func (s *UserService) updateProfile(ctx context.Context, userID int64, req Updat
 		user.BalanceNotifyEnabled = *req.BalanceNotifyEnabled
 		fields.BalanceNotifySettings = true
 	}
+	if req.BalanceNotifyThresholdType != nil {
+		normalized := strings.ToLower(strings.TrimSpace(*req.BalanceNotifyThresholdType))
+		if normalized == "" {
+			normalized = thresholdTypeFixed
+		}
+		if normalized != thresholdTypeFixed && normalized != thresholdTypePercentage {
+			return nil, false, infraerrors.BadRequest("INVALID_BALANCE_THRESHOLD_TYPE", "Balance notify threshold type must be 'fixed' or 'percentage'")
+		}
+		user.BalanceNotifyThresholdType = normalized
+		fields.BalanceNotifySettings = true
+	}
 	if req.BalanceNotifyThreshold != nil {
-		if *req.BalanceNotifyThreshold <= 0 {
+		if err := ValidateBalanceLowNotifyThreshold(*req.BalanceNotifyThreshold); err != nil {
+			return nil, false, err
+		}
+		if *req.BalanceNotifyThreshold == 0 {
 			user.BalanceNotifyThreshold = nil // clear to system default
 		} else {
-			user.BalanceNotifyThreshold = req.BalanceNotifyThreshold
+			v := *req.BalanceNotifyThreshold
+			user.BalanceNotifyThreshold = &v
 		}
 		fields.BalanceNotifySettings = true
+	}
+	if fields.BalanceNotifySettings && normalizeUserThresholdType(user.BalanceNotifyThresholdType) == thresholdTypePercentage &&
+		user.BalanceNotifyThreshold != nil && *user.BalanceNotifyThreshold > 100 {
+		return nil, false, infraerrors.BadRequest("INVALID_BALANCE_THRESHOLD", "Percentage balance notify threshold must be between 0 and 100")
 	}
 
 	if err := s.userRepo.Update(ctx, user, fields); err != nil {

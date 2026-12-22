@@ -995,6 +995,13 @@ func (r *subsiteRepository) CreateWildcardDomainAtomic(
 	if !isWildcardSubsiteDomainAllowed(d.Domain, service.SubsiteDomainTypeWildcard, d.WildcardBaseDomain, allowedSet) {
 		return service.ErrSubsiteWildcardBaseDomainNotAllowed
 	}
+	reservedPrefixes, err := loadWildcardReservedPrefixesTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if service.IsPlatformReservedWildcardPrefix(reservedPrefixes, d.WildcardBaseDomain, d.WildcardPrefix) {
+		return service.ErrSubsiteWildcardPrefixPlatformReserved
+	}
 
 	var lockedSubsiteID int64
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM subsites WHERE id = $1 FOR UPDATE`, d.SubsiteID).Scan(&lockedSubsiteID); err != nil {
@@ -1116,6 +1123,84 @@ func loadAllowedWildcardBaseDomainsTx(ctx context.Context, q subsiteSQLQuerier) 
 		normalized = append(normalized, base)
 	}
 	return normalized, allowedSet, nil
+}
+
+func loadWildcardReservedPrefixesTx(ctx context.Context, q subsiteSQLQuerier) (map[string][]string, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = $1`, service.SettingKeySubsiteWildcardReservedPrefixes).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string][]string{}, nil
+		}
+		return nil, fmt.Errorf("load wildcard reserved prefixes: %w", err)
+	}
+	return service.ParseSubsiteWildcardReservedPrefixes(raw), nil
+}
+
+// ListWildcardDomainsByBaseAndPrefixes returns existing wildcard domains whose
+// (base_domain, prefix) matches any admin-configured reserved entry (case-insensitive exact match).
+func (r *subsiteRepository) ListWildcardDomainsByBaseAndPrefixes(
+	ctx context.Context,
+	reserved map[string][]string,
+) ([]service.SubsiteWildcardReservedConflict, error) {
+	if r == nil || r.db == nil || len(reserved) == 0 {
+		return []service.SubsiteWildcardReservedConflict{}, nil
+	}
+	bases := make([]string, 0, len(reserved))
+	prefixes := make([]string, 0)
+	for rawBase, rawList := range reserved {
+		base := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rawBase), "."))
+		if base == "" {
+			continue
+		}
+		for _, rawPrefix := range rawList {
+			prefix := strings.ToLower(strings.TrimSpace(rawPrefix))
+			if prefix == "" {
+				continue
+			}
+			bases = append(bases, base)
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	if len(bases) == 0 {
+		return []service.SubsiteWildcardReservedConflict{}, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT d.id, d.subsite_id, COALESCE(s.site_name, ''), COALESCE(s.status, ''),
+		       d.domain, COALESCE(d.wildcard_base_domain, ''), COALESCE(d.wildcard_prefix, ''),
+		       d.status, d.is_primary
+		FROM subsite_domains d
+		JOIN subsites s ON s.id = d.subsite_id
+		JOIN UNNEST($1::text[], $2::text[]) AS r(base_domain, prefix)
+		  ON LOWER(BTRIM(COALESCE(d.wildcard_base_domain, ''))) = r.base_domain
+		 AND LOWER(BTRIM(COALESCE(d.wildcard_prefix, ''))) = r.prefix
+		WHERE d.domain_type = $3
+		ORDER BY d.wildcard_base_domain ASC, d.wildcard_prefix ASC, d.id ASC
+	`, pq.Array(bases), pq.Array(prefixes), service.SubsiteDomainTypeWildcard)
+	if err != nil {
+		return nil, fmt.Errorf("list wildcard reserved conflicts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]service.SubsiteWildcardReservedConflict, 0)
+	for rows.Next() {
+		var item service.SubsiteWildcardReservedConflict
+		if scanErr := rows.Scan(
+			&item.DomainID,
+			&item.SubsiteID,
+			&item.SiteName,
+			&item.SubsiteStatus,
+			&item.Domain,
+			&item.BaseDomain,
+			&item.Prefix,
+			&item.Status,
+			&item.IsPrimary,
+		); scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func (r *subsiteRepository) loadAllowedWildcardBaseDomains(ctx context.Context) (map[string]struct{}, error) {
@@ -2098,18 +2183,49 @@ func (r *subsiteRepository) EnsureWallet(ctx context.Context, subsiteID int64) (
 func (r *subsiteRepository) GetWalletBySubsiteID(ctx context.Context, subsiteID int64) (*service.SubsiteWallet, error) {
 	var w service.SubsiteWallet
 	err := r.db.QueryRowContext(ctx,
-		`SELECT subsite_id,
-		        frozen_commission::double precision,
-		        available_commission::double precision,
-		        pending_withdrawal::double precision,
-		        total_earned::double precision,
-		        total_withdrawn::double precision,
-		        debt_balance::double precision,
-		        updated_at
-		   FROM subsite_wallets
-		  WHERE subsite_id = $1`,
+		`SELECT w.subsite_id,
+		        w.frozen_commission::double precision,
+		        w.available_commission::double precision,
+		        w.pending_withdrawal::double precision,
+		        w.total_earned::double precision,
+		        w.total_withdrawn::double precision,
+		        COALESCE((
+		            SELECT SUM(r.amount)
+		              FROM subsite_withdrawal_requests r
+		             WHERE r.subsite_id = $1
+		               AND r.source_type = 'subsite'
+		               AND r.status = 'paid'
+		        ), 0)::double precision,
+		        GREATEST(COALESCE((
+		            SELECT SUM(
+		                CASE
+		                    WHEN l.source_type = 'invite_rebate_excess' THEN ABS(l.spread_amount)
+		                    WHEN l.source_type = 'invite_rebate_reversal' THEN -ABS(l.spread_amount)
+		                    ELSE 0
+		                END
+		            )
+		              FROM subsite_commission_ledger l
+		             WHERE l.subsite_id = $1
+		               AND l.status = 'settled'
+		               AND l.source_type IN ('invite_rebate_excess', 'invite_rebate_reversal')
+		        ), 0), 0)::double precision,
+		        w.debt_balance::double precision,
+		        w.updated_at
+		   FROM subsite_wallets w
+		  WHERE w.subsite_id = $1`,
 		subsiteID,
-	).Scan(&w.SubsiteID, &w.FrozenCommission, &w.AvailableCommission, &w.PendingWithdrawal, &w.TotalEarned, &w.TotalWithdrawn, &w.DebtBalance, &w.UpdatedAt)
+	).Scan(
+		&w.SubsiteID,
+		&w.FrozenCommission,
+		&w.AvailableCommission,
+		&w.PendingWithdrawal,
+		&w.TotalEarned,
+		&w.TotalWithdrawn,
+		&w.PaidWithdrawn,
+		&w.ClawbackDeducted,
+		&w.DebtBalance,
+		&w.UpdatedAt,
+	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return &service.SubsiteWallet{SubsiteID: subsiteID}, nil
@@ -4440,6 +4556,8 @@ func (r *subsiteRepository) GetDashboardSummary(ctx context.Context, subsiteID i
 	summary.PendingWithdrawal = wallet.PendingWithdrawal
 	summary.TotalEarned = wallet.TotalEarned
 	summary.TotalWithdrawn = wallet.TotalWithdrawn
+	summary.PaidWithdrawn = wallet.PaidWithdrawn
+	summary.ClawbackDeducted = wallet.ClawbackDeducted
 	summary.DebtBalance = wallet.DebtBalance
 	return summary, nil
 }
@@ -7485,10 +7603,41 @@ func (r *subsiteRepository) GetWalletsBySubsiteIDs(ctx context.Context, subsiteI
 		return out, nil
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT subsite_id, frozen_commission::double precision, available_commission::double precision,
-		        pending_withdrawal::double precision, total_earned::double precision,
-		        total_withdrawn::double precision, debt_balance::double precision, updated_at
-		   FROM subsite_wallets WHERE subsite_id = ANY($1)`,
+		`SELECT w.subsite_id,
+		        w.frozen_commission::double precision,
+		        w.available_commission::double precision,
+		        w.pending_withdrawal::double precision,
+		        w.total_earned::double precision,
+		        w.total_withdrawn::double precision,
+		        COALESCE(p.paid_withdrawn, 0)::double precision,
+		        GREATEST(COALESCE(c.clawback_deducted, 0), 0)::double precision,
+		        w.debt_balance::double precision,
+		        w.updated_at
+		   FROM subsite_wallets w
+		   LEFT JOIN (
+		       SELECT subsite_id, SUM(amount) AS paid_withdrawn
+		         FROM subsite_withdrawal_requests
+		        WHERE subsite_id = ANY($1)
+		          AND source_type = 'subsite'
+		          AND status = 'paid'
+		        GROUP BY subsite_id
+		   ) p ON p.subsite_id = w.subsite_id
+		   LEFT JOIN (
+		       SELECT subsite_id,
+		              SUM(
+		                  CASE
+		                      WHEN source_type = 'invite_rebate_excess' THEN ABS(spread_amount)
+		                      WHEN source_type = 'invite_rebate_reversal' THEN -ABS(spread_amount)
+		                      ELSE 0
+		                  END
+		              ) AS clawback_deducted
+		         FROM subsite_commission_ledger
+		        WHERE subsite_id = ANY($1)
+		          AND status = 'settled'
+		          AND source_type IN ('invite_rebate_excess', 'invite_rebate_reversal')
+		        GROUP BY subsite_id
+		   ) c ON c.subsite_id = w.subsite_id
+		  WHERE w.subsite_id = ANY($1)`,
 		pq.Array(subsiteIDs),
 	)
 	if err != nil {
@@ -7497,7 +7646,18 @@ func (r *subsiteRepository) GetWalletsBySubsiteIDs(ctx context.Context, subsiteI
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var w service.SubsiteWallet
-		if err := rows.Scan(&w.SubsiteID, &w.FrozenCommission, &w.AvailableCommission, &w.PendingWithdrawal, &w.TotalEarned, &w.TotalWithdrawn, &w.DebtBalance, &w.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&w.SubsiteID,
+			&w.FrozenCommission,
+			&w.AvailableCommission,
+			&w.PendingWithdrawal,
+			&w.TotalEarned,
+			&w.TotalWithdrawn,
+			&w.PaidWithdrawn,
+			&w.ClawbackDeducted,
+			&w.DebtBalance,
+			&w.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		out[w.SubsiteID] = w
