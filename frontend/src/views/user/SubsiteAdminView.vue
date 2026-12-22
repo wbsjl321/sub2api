@@ -105,17 +105,18 @@
             <div class="flex w-full min-w-0 items-center gap-1.5">
               <div
                 ref="tabsScrollRef"
-                class="min-w-0 flex-1 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                class="min-w-0 flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide max-md:pr-5 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]"
               >
                 <UTabs
                   v-model="activeTab"
                   :items="tabItems"
                   :content="false"
                   variant="link"
-                  class="-mx-1 w-max"
+                  class="w-max"
                   :ui="{
                     list: 'border-b-0 flex-nowrap w-max',
                     trigger: 'shrink-0 grow-0 whitespace-nowrap',
+                    indicator: 'bottom-0',
                   }"
                 />
               </div>
@@ -315,7 +316,7 @@
                 <UIcon name="i-lucide-wallet" class="size-3.5 shrink-0 text-success sm:size-4" />
                 <span class="truncate">{{ t('subsiteAdmin.overview.availableCommission') }}</span>
               </p>
-              <p class="amount amount-positive mt-2 truncate text-xl sm:text-2xl">
+              <p class="amount amount-positive mt-2 whitespace-normal break-words text-xl sm:text-2xl">
                 {{ formatSubsiteUsd(overview.wallet.available_commission, 4) }}
               </p>
               <div class="mt-auto flex flex-wrap items-center justify-between gap-1.5 pt-1.5">
@@ -352,7 +353,7 @@
                 <UIcon name="i-lucide-clock-3" class="size-3.5 shrink-0 text-warning sm:size-4" />
                 <span class="truncate">{{ t('subsiteAdmin.overview.frozenCommission') }}</span>
               </p>
-              <p class="amount amount-pending mt-2 truncate text-xl sm:text-2xl">
+              <p class="amount amount-pending mt-2 whitespace-normal break-words text-xl sm:text-2xl">
                 {{ formatSubsiteUsd(overview.wallet.frozen_commission, 4) }}
               </p>
               <p class="mt-auto pt-1.5 truncate text-[11px] text-muted sm:text-xs">
@@ -365,7 +366,7 @@
                 <UIcon name="i-lucide-trending-up" class="size-3.5 shrink-0 text-primary sm:size-4" />
                 <span class="truncate">{{ t('subsiteAdmin.overview.totalEarned') }}</span>
               </p>
-              <p class="amount mt-2 truncate text-xl text-highlighted sm:text-2xl">
+              <p class="amount mt-2 whitespace-normal break-words text-xl text-highlighted sm:text-2xl">
                 {{ formatSubsiteUsd(overview.wallet.total_earned, 4) }}
               </p>
               <p class="mt-auto pt-1.5 truncate text-[11px] text-muted sm:text-xs">
@@ -2672,6 +2673,17 @@
                       >
                         {{ getEffectiveGroupDescription(row) }}
                       </p>
+                      <div v-if="row.ccs_preferred_model" class="mt-1">
+                        <UBadge
+                          color="primary"
+                          variant="subtle"
+                          size="xs"
+                          class="max-w-full font-mono"
+                          :data-testid="`group-ccs-preferred-model-badge-${row.group_id}`"
+                        >
+                          {{ t('subsiteAdmin.pricing.ccsPreferredModelBadge', { model: row.ccs_preferred_model }) }}
+                        </UBadge>
+                      </div>
                     </div>
                   </div>
                 </template>
@@ -3071,7 +3083,7 @@
                     <button
                       type="button"
                       :class="[
-                        'mt-0.5 block min-h-8 w-full cursor-pointer truncate rounded text-left font-mono text-sm font-semibold tabular-nums transition-colors hover:text-primary hover:underline active:opacity-80',
+                        'mt-0.5 block min-h-8 w-full cursor-pointer whitespace-normal break-words rounded text-left font-mono text-sm font-semibold tabular-nums transition-colors hover:text-primary hover:underline active:opacity-80',
                         row.balance > 0 ? 'text-success' : 'text-highlighted',
                       ]"
                       :title="t('subsiteAdmin.users.viewOrdersTip')"
@@ -3080,13 +3092,13 @@
                     >
                       {{ formatSubsiteUsd(row.balance, 2) }}
                     </button>
-                    <p v-if="(row.bonus_balance ?? 0) > 0" class="mt-0.5 truncate text-[10px] tabular-nums text-warning">
+                    <p v-if="(row.bonus_balance ?? 0) > 0" class="mt-0.5 whitespace-normal break-words text-[10px] tabular-nums text-warning">
                       {{ t('subsiteAdmin.users.mobileCardBonus') }} {{ formatSubsiteUsd(row.bonus_balance ?? 0, 2) }}
                     </p>
                   </div>
                   <div class="min-w-0">
                     <p class="truncate text-[11px] text-muted">{{ t('subsiteAdmin.users.mobileCardSpent') }}</p>
-                    <p class="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-highlighted">
+                    <p class="mt-0.5 whitespace-normal break-words font-mono text-sm font-semibold tabular-nums text-highlighted">
                       {{ formatSubsiteUsd(row.total_spent, 2) }}
                     </p>
                   </div>
@@ -3095,7 +3107,7 @@
                   </div>
                   <div class="min-w-0 border-t border-default/60 pt-2">
                     <p class="truncate text-[11px] text-muted">{{ t('subsiteAdmin.users.mobileCardRefundable') }}</p>
-                    <p class="mt-0.5 truncate font-mono text-sm font-semibold tabular-nums text-primary">
+                    <p class="mt-0.5 whitespace-normal break-words font-mono text-sm font-semibold tabular-nums text-primary">
                       {{ formatSubsiteUsd(row.max_refundable_clawback ?? row.owner_net_funded ?? 0, 2) }}
                     </p>
                   </div>
@@ -4133,6 +4145,59 @@
             </div>
           </UFormField>
         </div>
+
+        <UFormField
+          :label="t('subsiteAdmin.pricing.ccsPreferredModelLabel')"
+          :description="t('subsiteAdmin.pricing.ccsPreferredModelHint')"
+        >
+          <div class="space-y-2">
+            <div class="flex items-center gap-2">
+              <UInput
+                v-model="groupForm.ccs_preferred_model"
+                class="min-w-0 flex-1 font-mono"
+                maxlength="128"
+                :placeholder="t('subsiteAdmin.pricing.ccsPreferredModelPlaceholder')"
+                data-testid="edit-group-ccs-preferred-model-input"
+              />
+              <UButton
+                v-if="groupForm.ccs_preferred_model.trim()"
+                type="button"
+                size="sm"
+                color="neutral"
+                variant="subtle"
+                :label="t('subsiteAdmin.pricing.ccsPreferredModelClear')"
+                data-testid="edit-group-ccs-preferred-model-clear"
+                @click="groupForm.ccs_preferred_model = ''"
+              />
+            </div>
+            <div
+              v-if="ccsPreferredModelCandidates.length > 0"
+              class="space-y-1.5 rounded-lg border border-default bg-default/70 p-2.5"
+              data-testid="edit-group-ccs-preferred-model-picker"
+            >
+              <span class="block text-[11px] font-medium text-muted">
+                {{ t('subsiteAdmin.pricing.ccsPreferredModelQuickPickLabel') }}
+              </span>
+              <div class="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                <button
+                  v-for="candidate in ccsPreferredModelCandidates"
+                  :key="candidate"
+                  type="button"
+                  class="inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs transition-colors"
+                  :class="
+                    groupForm.ccs_preferred_model.trim() === candidate
+                      ? 'border-primary/50 bg-primary/15 text-primary'
+                      : 'border-default bg-elevated/60 text-default hover:border-primary/40 hover:text-highlighted'
+                  "
+                  :data-testid="`pick-ccs-preferred-model-${candidate}`"
+                  @click="groupForm.ccs_preferred_model = candidate"
+                >
+                  {{ candidate }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </UFormField>
       </form>
       <template #footer>
         <div class="flex justify-end gap-2">
@@ -6232,6 +6297,7 @@ const groupForm = reactive({
   allow_image_generation: true,
   image_rate_multiplier_input: '',
   disabled_models: [] as string[],
+  ccs_preferred_model: '',
   sort_order: 0,
 })
 const initialGroupAllowImageGeneration = ref(true)
@@ -6271,6 +6337,10 @@ const filteredGroupModelCandidates = computed(() => {
   if (!q) return groupModelCandidates.value
   return groupModelCandidates.value.filter((m) => m.toLowerCase().includes(q))
 })
+
+const ccsPreferredModelCandidates = computed(() =>
+  groupModelCandidates.value.filter((m) => !isGroupModelDisabled(m)),
+)
 
 function isGroupModelDisabled(modelId: string): boolean {
   const target = modelId.trim().toLowerCase()
@@ -6959,6 +7029,7 @@ function openGroupEditModal(group: SubsiteGroupConfig, options?: { presetEnabled
   const initDisabledModels = normalizeDisabledModelsClient(group.disabled_models)
   groupForm.disabled_models = [...initDisabledModels]
   initialGroupDisabledModels.value = [...initDisabledModels]
+  groupForm.ccs_preferred_model = group.ccs_preferred_model || ''
   groupDisabledModelsSearch.value = ''
   groupDisabledModelCustomInput.value = ''
   void loadGroupModelCandidates(group.group_id)
@@ -7202,6 +7273,7 @@ async function handleSaveGroup() {
     description: groupForm.description.trim(),
     hide_description: groupForm.hide_description,
     rate_multiplier: parsedRate,
+    ccs_preferred_model: groupForm.ccs_preferred_model.trim(),
     sort_order: rawSortOrder,
   }
   if (g.group_allow_image_generation) {

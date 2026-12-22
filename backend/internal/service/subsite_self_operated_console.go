@@ -110,6 +110,7 @@ type SubsiteSelfOperatedGroupCreateInput struct {
 	AutoPriorityByRateEnabled      bool
 	CrossProtocolConversionEnabled bool
 	AllowMessagesDispatch          bool
+	CCSPreferredModel              string
 	SortOrder                      *int
 	AccountIDs                     []int64
 }
@@ -147,6 +148,7 @@ type SubsiteSelfOperatedGroupUpdateInput struct {
 	AutoPriorityByRateEnabled      *bool
 	CrossProtocolConversionEnabled *bool
 	AllowMessagesDispatch          *bool
+	CCSPreferredModel              *string
 	SortOrder                      *int
 	// Explicitly rejected cross-site / unsupported fields if passed by callers:
 	FallbackGroupID             *int64
@@ -794,6 +796,9 @@ func (s *SubsiteConsoleService) CreateOwnerSelfOperatedAccount(
 		if err := ValidateUpstreamRateGuardExtra(extra); err != nil {
 			return nil, err
 		}
+		if err := ValidateAccountCircuitBreakerExtra(extra); err != nil {
+			return nil, err
+		}
 		if err := ValidateAndNormalizeUpstreamBillingProbeIntervalsExtra(extra); err != nil {
 			return nil, err
 		}
@@ -1116,6 +1121,9 @@ func (s *SubsiteConsoleService) UpdateOwnerSelfOperatedAccount(
 		if err := ValidateUpstreamRateGuardExtra(clonedExtra); err != nil {
 			return nil, err
 		}
+		if err := ValidateAccountCircuitBreakerExtra(clonedExtra); err != nil {
+			return nil, err
+		}
 		if err := ValidateUpstreamBalanceAlertExtra(clonedExtra); err != nil {
 			return nil, err
 		}
@@ -1353,6 +1361,11 @@ func (s *SubsiteConsoleService) UpdateOwnerSelfOperatedAccount(
 	}
 	evaluateAndApplyAccountUpstreamRateGuard(ctx, s.accountRepo, s.groupRepo, account.ID, timezone.Now())
 	reconcileAccountUpstreamBalancePauseOnConfigChange(ctx, s.accountRepo, account.ID)
+	if !account.IsCircuitBreakerEnabled() && account.TempUnschedulableUntil != nil && isAutoCircuitBreakerTempUnschedReason(account.TempUnschedulableReason) {
+		if clearErr := s.accountRepo.ClearTempUnschedulable(ctx, account.ID); clearErr != nil {
+			slog.Warn("subsite_account_circuit_breaker_disable_clear_temp_unsched_failed", "account_id", account.ID, "error", clearErr)
+		}
+	}
 	if !equalBillingMultiplier(previousRate, account.BillingRateMultiplier()) {
 		effectiveGroupIDs := prevGroupIDs
 		if input.GroupIDs != nil {
@@ -2457,6 +2470,10 @@ func (s *SubsiteConsoleService) CreateOwnerSelfOperatedGroup(
 		}
 		sortOrder = *input.SortOrder
 	}
+	ccsPreferredModel, err := NormalizeCCSPreferredModel(input.CCSPreferredModel)
+	if err != nil {
+		return nil, err
+	}
 	group := &Group{
 		Name:                           name,
 		Description:                    SanitizeSubsitePlainText(input.Description, 500),
@@ -2487,6 +2504,7 @@ func (s *SubsiteConsoleService) CreateOwnerSelfOperatedGroup(
 		AutoPriorityByRateEnabled:      input.AutoPriorityByRateEnabled,
 		CrossProtocolConversionEnabled: input.CrossProtocolConversionEnabled,
 		AllowMessagesDispatch:          input.AllowMessagesDispatch,
+		CCSPreferredModel:              ccsPreferredModel,
 		SortOrder:                      sortOrder,
 		SubsiteDistributable:           false,
 		SubsiteID:                      &subID,
@@ -2667,6 +2685,13 @@ func (s *SubsiteConsoleService) UpdateOwnerSelfOperatedGroup(
 	}
 	if input.AllowMessagesDispatch != nil {
 		group.AllowMessagesDispatch = *input.AllowMessagesDispatch
+	}
+	if input.CCSPreferredModel != nil {
+		ccsModel, cErr := NormalizeCCSPreferredModel(*input.CCSPreferredModel)
+		if cErr != nil {
+			return nil, cErr
+		}
+		group.CCSPreferredModel = ccsModel
 	}
 	if input.SortOrder != nil {
 		if err := validateSubsiteGroupSortOrder(*input.SortOrder); err != nil {

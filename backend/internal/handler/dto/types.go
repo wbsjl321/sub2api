@@ -229,6 +229,8 @@ type Group struct {
 	MaxReasoningEffort string `json:"max_reasoning_effort"`
 	// MaxReasoningEffortOverLimit 超过上限时的访问控制：downgrade（默认）或 deny。
 	MaxReasoningEffortOverLimit string `json:"max_reasoning_effort_over_limit"`
+	// CCSPreferredModel 可选的 CCS 导入首选模型预设（留空时省略，由客户端自动选择）。
+	CCSPreferredModel string `json:"ccs_preferred_model,omitempty"`
 
 	// Display hints for the viewer, filled only by GET /groups/available. They
 	// never affect pricing. recent_rate_change is the latest base rate edit of
@@ -278,6 +280,8 @@ type AdminGroup struct {
 	RedactUpstreamErrors bool `json:"redact_upstream_errors"`
 	// AutoPriorityByRateEnabled controls whether bound accounts are auto-reordered by cost rate on rate changes.
 	AutoPriorityByRateEnabled bool `json:"auto_priority_by_rate_enabled"`
+	// StrictMessagesValidation controls whether POST /v1/messages enforces strict parameter contract and rejects unknown top-level fields.
+	StrictMessagesValidation bool `json:"strict_messages_validation"`
 	// 搜索上游配置仅供主管理员读取，普通分组及其嵌套 DTO 不携带。
 	// 密钥本身永不返回，只暴露是否已配置。
 	SearchProviderBaseURL   *string `json:"search_provider_base_url"`

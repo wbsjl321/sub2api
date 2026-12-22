@@ -1833,4 +1833,136 @@ describe('UsageTable ghost image_input_cost and zero-output diagnostic gates', (
     const notes = wrapper.findAll('[data-testid="usage-user-note"]').map((el) => el.text())
     expect(notes).toEqual(['VIP customer', '-'])
   })
+
+  it('renders a compact semantic service tier micro-badge above cost and hides it for fixed tools, inflight unknown, and untiered images', () => {
+    const tokenBase = {
+      ...baseImageRow,
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 100,
+      output_tokens: 50,
+      total_cost: 0.05,
+      actual_cost: 0.02,
+      rate_multiplier: 0.4,
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...tokenBase, request_id: 'tier-std', service_tier: null },
+          { ...tokenBase, request_id: 'tier-fast', service_tier: 'priority' },
+          { ...tokenBase, request_id: 'tier-ultra', service_tier: 'ultrafast' },
+          { ...tokenBase, request_id: 'tier-flex', service_tier: 'flex' },
+          {
+            ...tokenBase,
+            request_id: 'tier-tool',
+            inbound_endpoint: '/v1/tools/search',
+            rate_multiplier: 1,
+            input_tokens: 0,
+            output_tokens: 0,
+            service_tier: 'priority',
+          },
+          { ...tokenBase, request_id: 'tier-inflight', inflight: true, service_tier: null },
+          { ...baseImageRow, request_id: 'tier-img-plain', service_tier: null },
+        ] as never,
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    const badges = wrapper.findAll('[data-testid="usage-service-tier-badge"]')
+    expect(badges.map((b) => b.text())).toEqual(['Standard', 'Fast', 'Ultrafast', 'Flex'])
+    expect(badges[0].classes()).toContain('bg-elevated')
+    expect(badges[1].classes()).toContain('bg-sky-50')
+    expect(badges[2].classes()).toContain('bg-violet-50')
+    expect(badges[3].classes()).toContain('bg-emerald-50')
+    wrapper.unmount()
+  })
+
+  it('uses standardPrice for the inline original-cost subline on Fast/Ultrafast rows so user views never leak upstream tier prices', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            billing_mode: 'token',
+            image_count: 0,
+            input_tokens: 1313,
+            output_tokens: 615,
+            request_id: 'tier-no-leak',
+            service_tier: 'ultrafast',
+            service_tier_multiplier: 1,
+            rate_multiplier: 0.16,
+            total_cost: 0.052656,
+            actual_cost: 0.00140416,
+          },
+        ] as never,
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    const originalLine = wrapper.get('[data-testid="usage-inline-original-cost"]').text()
+    expect(originalLine).toContain('$0.00877600')
+    expect(originalLine).not.toContain('0.052656')
+    wrapper.unmount()
+  })
+
+  it('prevents mid-word wrapping in endpoint and group cells while keeping ellipsis and title', () => {
+    const CellStub = {
+      props: ['data'],
+      template: `
+        <div>
+          <div v-for="row in data" :key="row.request_id">
+            <div data-testid="endpoint-cell"><slot name="cell-endpoint" :row="row" /></div>
+            <div data-testid="group-cell"><slot name="cell-group" :row="row" /></div>
+          </div>
+        </div>
+      `,
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'wrap-check',
+            inbound_endpoint: '/v1/responses',
+            upstream_endpoint: '/v1/chat/completions',
+            group_id: 7,
+            group: { id: 7, name: 'DeepSeek · 演示' },
+          },
+        ] as never,
+        loading: false,
+        columns: [],
+      },
+      global: { stubs: { DataTable: CellStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    const endpointRows = wrapper.get('[data-testid="endpoint-cell"]').findAll('div.flex')
+    expect(endpointRows).toHaveLength(2)
+    for (const row of endpointRows) {
+      expect(row.classes()).toContain('whitespace-nowrap')
+      const spans = row.findAll('span')
+      expect(spans[0].classes()).toContain('whitespace-nowrap')
+      expect(spans[0].classes()).toContain('shrink-0')
+      expect(spans[1].classes()).toContain('whitespace-nowrap')
+      expect(spans[1].classes()).toContain('truncate')
+      expect(spans[1].classes()).toContain('max-w-[200px]')
+    }
+    expect(endpointRows[0].findAll('span')[1].attributes('title')).toBe('/v1/responses')
+    expect(endpointRows[1].findAll('span')[1].attributes('title')).toBe('/v1/chat/completions')
+
+    const groupPill = wrapper.get('[data-testid="group-cell"] > span')
+    expect(groupPill.classes()).toContain('whitespace-nowrap')
+    expect(groupPill.classes()).toContain('max-w-[160px]')
+    expect(groupPill.attributes('title')).toBe('DeepSeek · 演示')
+    const groupLabel = groupPill.get('span')
+    expect(groupLabel.classes()).toContain('truncate')
+    expect(groupLabel.classes()).toContain('whitespace-nowrap')
+    expect(groupLabel.text()).toBe('DeepSeek · 演示')
+    wrapper.unmount()
+  })
 })

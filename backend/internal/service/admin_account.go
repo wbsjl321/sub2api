@@ -37,6 +37,35 @@ func (s *adminServiceImpl) ListAccounts(ctx context.Context, page, pageSize int,
 	return accounts, result.Total, nil
 }
 
+func (s *adminServiceImpl) ListAccountUpstreamHosts(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]AccountUpstreamHostSummary, error) {
+	if s == nil || s.accountRepo == nil {
+		return []AccountUpstreamHostSummary{}, nil
+	}
+	if groupID > 0 {
+		if err := s.ValidateAccountGroupBindings(ctx, []int64{groupID}); err != nil {
+			return nil, err
+		}
+	}
+	listCtx := WithoutAccountListUpstreamHost(ctx)
+	if repo, ok := s.accountRepo.(AccountUpstreamHostsRepository); ok {
+		return repo.ListUpstreamHostsWithFilters(listCtx, platform, accountType, status, search, groupID, privacyMode)
+	}
+	accounts, err := s.accountRepo.ListAllWithFilters(listCtx, platform, accountType, status, search, groupID, privacyMode)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64)
+	for i := range accounts {
+		host := ExtractAccountUpstreamHostDisplay(&accounts[i])
+		key := AccountListUpstreamHostDefaultFilter
+		if host != "" {
+			key = host
+		}
+		counts[key]++
+	}
+	return BuildAccountUpstreamHostSummaries(counts), nil
+}
+
 func (s *adminServiceImpl) ListAccountsForSchedulerScoreFilter(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]Account, error) {
 	if s == nil || s.accountRepo == nil {
 		return nil, nil
@@ -697,6 +726,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateUpstreamRateGuardExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	if err := ValidateAccountCircuitBreakerExtra(accountExtra); err != nil {
+		return nil, err
+	}
 	delete(accountExtra, UpstreamBalancePauseExtraKey)
 	delete(accountExtra, UpstreamBalanceAlertStateExtraKey)
 	createInput := *input
@@ -866,6 +898,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, err
 		}
 		if err := ValidateUpstreamRateGuardExtra(normalizedExtra); err != nil {
+			return nil, err
+		}
+		if err := ValidateAccountCircuitBreakerExtra(normalizedExtra); err != nil {
 			return nil, err
 		}
 		delete(normalizedExtra, UpstreamBalanceAlertStateExtraKey)
@@ -1254,6 +1289,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 
 	evaluateAndApplyAccountUpstreamRateGuard(ctx, s.accountRepo, s.groupRepo, id, timezone.Now())
 	reconcileAccountUpstreamBalancePauseOnConfigChange(ctx, s.accountRepo, id)
+	if !account.IsCircuitBreakerEnabled() {
+		s.reconcileDisabledCircuitBreakerForID(ctx, id, account)
+	}
 	if !equalBillingMultiplier(previousRate, account.BillingRateMultiplier()) {
 		var effectiveGroupIDs []int64
 		if input.GroupIDs != nil {
@@ -1398,6 +1436,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if err := ValidateUpstreamRateGuardExtra(updates); err != nil {
 		return err
 	}
+	if err := ValidateAccountCircuitBreakerExtra(updates); err != nil {
+		return err
+	}
 	if err := ValidateUpstreamBalanceAlertExtra(updates); err != nil {
 		return err
 	}
@@ -1406,6 +1447,13 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	}
 	if err := s.accountRepo.UpdateExtra(ctx, id, updates); err != nil {
 		return err
+	}
+	if disabled, ok := updates[AccountExtraKeyCircuitBreakerEnabled].(bool); ok && !disabled {
+		snapshot, loadErr := loadAccount()
+		if loadErr != nil {
+			slog.Warn("account_circuit_breaker_disable_load_account_failed", "account_id", id, "error", loadErr)
+		}
+		s.reconcileDisabledCircuitBreakerForID(ctx, id, snapshot)
 	}
 	if _, touchedRateGuard := updates[UpstreamRateGuardExtraKey]; touchedRateGuard {
 		evaluateAndApplyAccountUpstreamRateGuard(ctx, s.accountRepo, s.groupRepo, id, timezone.Now())
@@ -1457,6 +1505,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	if err := ValidateUpstreamRateGuardExtra(input.Extra); err != nil {
 		return nil, err
 	}
+	if err := ValidateAccountCircuitBreakerExtra(input.Extra); err != nil {
+		return nil, err
+	}
 	if err := ValidateUpstreamBalanceAlertExtra(input.Extra); err != nil {
 		return nil, err
 	}
@@ -1500,8 +1551,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	hasPositiveProbeInterval := (input.ProbeIntervalMinutes != nil && *input.ProbeIntervalMinutes > 0) ||
 		(input.ProbeBalanceIntervalMinutes != nil && *input.ProbeBalanceIntervalMinutes > 0) ||
 		hasExtraRateInt || hasExtraBalInt
+	bulkDisablingCircuitBreaker := false
+	if disabled, ok := input.Extra[AccountExtraKeyCircuitBreakerEnabled].(bool); ok && !disabled {
+		bulkDisablingCircuitBreaker = true
+	}
 	var cachedTargets []*Account
-	if scoped || len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasPositiveProbeInterval {
+	if scoped || len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasPositiveProbeInterval || bulkDisablingCircuitBreaker {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1810,6 +1865,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			reconcileAccountUpstreamBalancePauseOnConfigChange(ctx, s.accountRepo, accountID)
 		}
 	}
+	if bulkDisablingCircuitBreaker {
+		for _, accountID := range result.SuccessIDs {
+			s.reconcileDisabledCircuitBreakerForID(ctx, accountID, targetsByID[accountID])
+		}
+	}
 	if input.RateMultiplier != nil && len(result.SuccessIDs) > 0 {
 		newRate := *input.RateMultiplier
 		rateChangedTargets := make([]autoPriorityRateChangeTarget, 0, len(result.SuccessIDs))
@@ -1844,6 +1904,29 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	return result, nil
+}
+
+func (s *adminServiceImpl) reconcileDisabledCircuitBreakerForID(ctx context.Context, accountID int64, snapshot *Account) {
+	if s == nil || accountID <= 0 {
+		return
+	}
+	clearTempUnschedCache := false
+	if snapshot != nil && snapshot.TempUnschedulableUntil != nil && isAutoCircuitBreakerTempUnschedReason(snapshot.TempUnschedulableReason) {
+		if err := s.accountRepo.ClearTempUnschedulable(ctx, accountID); err != nil {
+			slog.Warn("account_circuit_breaker_disable_clear_temp_unsched_failed", "account_id", accountID, "error", err)
+		} else {
+			clearTempUnschedCache = true
+		}
+	}
+	AfterAccountCommit(ctx, func(context.Context) {
+		if s.circuitBreakerResetter != nil {
+			s.circuitBreakerResetter(context.Background(), accountID, clearTempUnschedCache)
+			return
+		}
+		if s.runtimeBlocker != nil {
+			s.runtimeBlocker.ClearAccountSchedulingBlock(accountID)
+		}
+	})
 }
 
 func updatesUpstreamBillingProbeIdentity(credentials map[string]any) bool {
@@ -2354,6 +2437,17 @@ func (s *adminServiceImpl) ResetAccountQuota(ctx context.Context, id int64) erro
 	return s.accountRepo.ResetQuotaUsedAndClearRateLimitCooldown(ctx, id)
 }
 
+func (s *adminServiceImpl) resolvePrivacyProxyURL(ctx context.Context, account *Account) (string, error) {
+	return ResolveAccountProxyURLReadOnly(ctx, account, s.proxyRepo)
+}
+
+func derefProxyID(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 // EnsureOpenAIPrivacy 检查 OpenAI OAuth 账号是否已设置 privacy_mode，
 // 未设置则调用 disableOpenAITraining 并持久化到 Extra，返回设置的 mode 值。
 func (s *adminServiceImpl) EnsureOpenAIPrivacy(ctx context.Context, account *Account) string {
@@ -2376,11 +2470,10 @@ func (s *adminServiceImpl) EnsureOpenAIPrivacy(ctx context.Context, account *Acc
 		return ""
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := s.resolvePrivacyProxyURL(ctx, account)
+	if err != nil {
+		logger.LegacyPrintf("service.admin", "ensure_openai_privacy_proxy_resolve_failed: account_id=%d proxy_id=%d err=%v", account.ID, derefProxyID(account.ProxyID), err)
+		return ""
 	}
 
 	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
@@ -2410,11 +2503,10 @@ func (s *adminServiceImpl) ForceOpenAIPrivacy(ctx context.Context, account *Acco
 		return ""
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := s.resolvePrivacyProxyURL(ctx, account)
+	if err != nil {
+		logger.LegacyPrintf("service.admin", "force_openai_privacy_proxy_resolve_failed: account_id=%d proxy_id=%d err=%v", account.ID, derefProxyID(account.ProxyID), err)
+		return ""
 	}
 
 	mode := disableOpenAITraining(ctx, s.privacyClientFactory, token, proxyURL)
@@ -2453,11 +2545,10 @@ func (s *adminServiceImpl) EnsureAntigravityPrivacy(ctx context.Context, account
 
 	projectID, _ := account.Credentials["project_id"].(string)
 
-	var proxyURL string
-	if account.ProxyID != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := s.resolvePrivacyProxyURL(ctx, account)
+	if err != nil {
+		logger.LegacyPrintf("service.admin", "ensure_antigravity_privacy_proxy_resolve_failed: account_id=%d proxy_id=%d err=%v", account.ID, derefProxyID(account.ProxyID), err)
+		return ""
 	}
 
 	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)
@@ -2486,11 +2577,10 @@ func (s *adminServiceImpl) ForceAntigravityPrivacy(ctx context.Context, account 
 
 	projectID, _ := account.Credentials["project_id"].(string)
 
-	var proxyURL string
-	if account.ProxyID != nil {
-		if p, err := s.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && p != nil {
-			proxyURL = p.URL()
-		}
+	proxyURL, err := s.resolvePrivacyProxyURL(ctx, account)
+	if err != nil {
+		logger.LegacyPrintf("service.admin", "force_antigravity_privacy_proxy_resolve_failed: account_id=%d proxy_id=%d err=%v", account.ID, derefProxyID(account.ProxyID), err)
+		return ""
 	}
 
 	mode := setAntigravityPrivacy(ctx, token, projectID, proxyURL)

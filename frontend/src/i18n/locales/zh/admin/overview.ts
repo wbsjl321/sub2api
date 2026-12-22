@@ -90,6 +90,8 @@ export default {
         title: '上游余额概览',
         subtitle: '基于已探测的上游余额缓存统计（不触发实时上游请求）',
         withBalanceCount: '{count} 个账号已同步余额',
+        uniqueUpstreamsCount: '已去重为 {count} 个上游',
+        dedupedBalanceCount: '{upstreams} 个上游（合并 {accounts} 个账号）',
         healthyCount: '正常 {count}',
         staleCount: '待刷新 {count}',
         failedCount: '探测失败 {count}',
@@ -1311,6 +1313,11 @@ export default {
       returnRequestedModel: {
         label: '返回请求中的模型名',
         hint: '开启后，即使未配置模型映射，也将响应中的模型字段统一为用户请求的模型名。支持 JSON、流式和 Realtime，不修改正文内容。默认关闭。'
+      },
+      strictMessagesValidation: {
+        label: '/v1/messages 严格参数校验',
+        hint: '默认关闭。开启后，本分组的 POST /v1/messages 请求会按严格参数契约在入口直接返回 400（含 max_tokens >= 1、top_p 属于 (0, 1]、thinking.type 枚举合法，以及拒绝未知顶层字段如未定义扩展字段或顶层 effort）。',
+        warning: '注意：开启后将拒绝任何非标准 Anthropic Messages 顶层字段，可能影响携带自定义扩展字段的第三方 SDK 或客户端。'
       },
       redactUpstreamErrors: {
         label: '上游错误脱敏打码',

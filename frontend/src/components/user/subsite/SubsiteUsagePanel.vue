@@ -5,7 +5,7 @@
       :loading="statsLoading"
       :show-account-cost="false"
       :strike-standard-cost="false"
-      :owner-cost-label="t('subsiteAdmin.usage.ownerCost')"
+      :owner-cost-label="ownerCostLabel"
     />
 
     <!-- Tenant-scoped Usage Charts (reusing main-site TokenUsageTrend & ModelDistributionChart) -->
@@ -80,15 +80,28 @@
               {{ t('subsiteAdmin.usage.tabs.ranking') }}
             </button>
           </div>
-          <div class="flex items-center gap-2" data-testid="subsite-usage-ranking-public-toggle">
-            <span class="text-xs text-muted">{{ t('subsiteAdmin.usage.rankingPublicLabel') }}</span>
-            <USwitch
-              :model-value="rankingPublicEnabled"
-              :disabled="savingRankingPublic"
-              :aria-label="t('subsiteAdmin.usage.rankingPublicLabel')"
-              data-testid="subsite-usage-ranking-public-switch"
-              @update:model-value="toggleRankingPublic"
-            />
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div class="flex items-center" data-testid="subsite-usage-show-owner-cost-toggle">
+              <UCheckbox
+                :model-value="showOwnerCost"
+                size="sm"
+                :label="t('subsiteAdmin.usage.showOwnerCostLabel')"
+                :ui="{ label: 'text-xs font-normal text-muted select-none cursor-pointer' }"
+                data-testid="subsite-usage-show-owner-cost-checkbox"
+                @update:model-value="onShowOwnerCostChange"
+              />
+            </div>
+            <span class="hidden h-3.5 w-px bg-gray-200/80 dark:bg-dark-700/80 sm:block" aria-hidden="true" />
+            <div class="flex items-center gap-2" data-testid="subsite-usage-ranking-public-toggle">
+              <span class="text-xs text-muted">{{ t('subsiteAdmin.usage.rankingPublicLabel') }}</span>
+              <USwitch
+                :model-value="rankingPublicEnabled"
+                :disabled="savingRankingPublic"
+                :aria-label="t('subsiteAdmin.usage.rankingPublicLabel')"
+                data-testid="subsite-usage-ranking-public-switch"
+                @update:model-value="toggleRankingPublic"
+              />
+            </div>
           </div>
         </div>
         <UsageFilters
@@ -139,7 +152,7 @@
           :columns="visibleColumns"
           :show-account-billing="false"
           :show-upstream-endpoint="false"
-          :owner-cost-label="t('subsiteAdmin.usage.ownerCost')"
+          :owner-cost-label="ownerCostLabel"
           :distributed-upstream-label="t('admin.usage.distributedUpstream')"
           :server-side-sort="true"
           :default-sort-key="sortState.sort_by"
@@ -377,6 +390,28 @@ const ALWAYS_VISIBLE = ['user', 'created_at']
 const DEFAULT_HIDDEN_COLUMNS = ['reasoning_effort', 'request_id', 'user_agent', 'note']
 const HIDDEN_COLUMNS_KEY = 'subsite-usage-hidden-columns'
 const NOTE_COLUMN_DEFAULT_MIGRATION_KEY = 'subsite-usage-note-column-hidden-v1'
+const SHOW_OWNER_COST_KEY = 'subsite-usage-show-owner-cost'
+
+const loadInitialShowOwnerCost = (): boolean => {
+  try {
+    return localStorage.getItem(SHOW_OWNER_COST_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+const showOwnerCost = ref<boolean>(loadInitialShowOwnerCost())
+const ownerCostLabel = computed(() => (showOwnerCost.value ? t('subsiteAdmin.usage.ownerCost') : ''))
+
+const onShowOwnerCostChange = (value: boolean | 'indeterminate') => {
+  const next = value === true
+  showOwnerCost.value = next
+  try {
+    localStorage.setItem(SHOW_OWNER_COST_KEY, next ? '1' : '0')
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const loadInitialHiddenColumns = (): Set<string> => {
   let hidden = new Set(DEFAULT_HIDDEN_COLUMNS)
@@ -822,7 +857,22 @@ const handleRankingSelectUser = (userId: number, email?: string) => {
   filterByUser(userId, email)
 }
 
-const loadAll = async () => {
+const rankingSnapshotKey = () => JSON.stringify([
+  startDate.value,
+  endDate.value,
+  filters.value.model || '',
+  rankingFilters.value,
+])
+
+const slideActivePresetWindow = (): { startDate: string; endDate: string } | null => {
+  const refreshedRange = usageFiltersRef.value?.refreshActivePreset?.() ?? null
+  if (!refreshedRange) return null
+  startDate.value = refreshedRange.startDate
+  endDate.value = refreshedRange.endDate
+  return refreshedRange
+}
+
+const loadAll = async (options: { forceRankingReload?: boolean } = {}) => {
   const tasks: Promise<unknown>[] = [loadLogs(), loadStats(), loadCharts()]
   if (errorsMounted.value) {
     if (activeTab.value === 'errors') {
@@ -833,37 +883,52 @@ const loadAll = async () => {
     }
   }
   await Promise.all(tasks)
-  if (rankingMounted.value && activeTab.value === 'ranking') {
+  if (rankingMounted.value && activeTab.value === 'ranking' && options.forceRankingReload !== false) {
     void rankingRef.value?.reload?.()
   }
 }
 
 const applyFilters = () => {
+  const prevRankingKey = rankingSnapshotKey()
+  // 点「查询」时同步滑动仍在生效的快捷时间窗（近24小时/今天等），避免默认 end_date 停留在打开页面那一刻。
+  slideActivePresetWindow()
   filters.value = {
     ...draftFilters.value,
     start_date: startDate.value,
     end_date: endDate.value,
   }
+  draftFilters.value = { ...filters.value }
   pagination.page = 1
   errorsPagination.page = 1
-  void loadAll()
+  void loadAll({ forceRankingReload: rankingSnapshotKey() === prevRankingKey })
 }
 
 const refreshData = () => {
-  const refreshedRange = usageFiltersRef.value?.refreshActivePreset?.()
+  const prevRankingKey = rankingSnapshotKey()
+  const refreshedRange = slideActivePresetWindow()
   if (refreshedRange) {
-    startDate.value = refreshedRange.startDate
-    endDate.value = refreshedRange.endDate
-    filters.value.start_date = refreshedRange.startDate
-    filters.value.end_date = refreshedRange.endDate
-    draftFilters.value.start_date = refreshedRange.startDate
-    draftFilters.value.end_date = refreshedRange.endDate
+    filters.value = {
+      ...filters.value,
+      start_date: refreshedRange.startDate,
+      end_date: refreshedRange.endDate,
+    }
+    draftFilters.value = {
+      ...draftFilters.value,
+      start_date: refreshedRange.startDate,
+      end_date: refreshedRange.endDate,
+    }
+    pagination.page = 1
+    errorsPagination.page = 1
   }
-  void loadAll()
+  void loadAll({ forceRankingReload: rankingSnapshotKey() === prevRankingKey })
 }
 
 const resetFilters = () => {
-  const range = getLast24HoursRangeDates()
+  const prevRankingKey = rankingSnapshotKey()
+  const resetRange = usageFiltersRef.value?.resetToPreset?.('last24Hours') ?? null
+  const range = resetRange
+    ? { start: resetRange.startDate, end: resetRange.endDate }
+    : getLast24HoursRangeDates()
   startDate.value = range.start
   endDate.value = range.end
   const defaults = buildInitialFilters()
@@ -873,7 +938,7 @@ const resetFilters = () => {
   errorFilters.status_code = ''
   pagination.page = 1
   errorsPagination.page = 1
-  void loadAll()
+  void loadAll({ forceRankingReload: rankingSnapshotKey() === prevRankingKey })
 }
 
 const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {

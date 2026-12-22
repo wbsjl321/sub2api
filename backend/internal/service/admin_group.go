@@ -935,6 +935,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	if err != nil {
 		return nil, err
 	}
+	ccsPreferredModel, err := NormalizeCCSPreferredModel(input.CCSPreferredModel)
+	if err != nil {
+		return nil, err
+	}
 	group := &Group{
 		Name:                            name,
 		Description:                     input.Description,
@@ -996,6 +1000,8 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		SaveResponseMsgID:               platform == PlatformAnthropic && input.SaveResponseMsgID,
 		RedactUpstreamErrors:            resolveCreateGroupRedactUpstreamErrors(platform, input.RedactUpstreamErrors),
 		AutoPriorityByRateEnabled:       platform != PlatformComposite && input.AutoPriorityByRateEnabled,
+		StrictMessagesValidation:        input.StrictMessagesValidation,
+		CCSPreferredModel:               ccsPreferredModel,
 		AllowLive:                       input.AllowLive,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		FreeOpenAIFast:                  input.FreeOpenAIFast,
@@ -1615,6 +1621,16 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 			}
 		}
 		group.AutoPriorityByRateEnabled = *input.AutoPriorityByRateEnabled
+	}
+	if input.StrictMessagesValidation != nil {
+		group.StrictMessagesValidation = *input.StrictMessagesValidation
+	}
+	if input.CCSPreferredModel != nil {
+		ccsModel, cErr := NormalizeCCSPreferredModel(*input.CCSPreferredModel)
+		if cErr != nil {
+			return nil, cErr
+		}
+		group.CCSPreferredModel = ccsModel
 	}
 	if input.AllowLive != nil {
 		group.AllowLive = *input.AllowLive

@@ -46,6 +46,38 @@ func TestSetOpsSelectedAccountPublishesDisplayIdentity(t *testing.T) {
 	require.Equal(t, "first-account", firstCtx.Value(ctxkey.AccountName))
 }
 
+func TestSetOpsSelectedAccountModelPublishesAndClearsCircuitBreakerFlag(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	disabledAcct := &service.Account{
+		ID:       34727,
+		Name:     "vibe-coding",
+		Platform: service.PlatformAnthropic,
+		Extra:    map[string]any{service.AccountExtraKeyCircuitBreakerEnabled: false},
+	}
+	setOpsSelectedAccountModel(c, disabledAcct)
+	require.Equal(t, int64(34727), c.Request.Context().Value(ctxkey.AccountID))
+	require.Equal(t, true, c.Request.Context().Value(ctxkey.AccountCircuitBreakerDisabled))
+
+	// Failover to a normal account must reset the disabled flag to false.
+	normalAcct := &service.Account{
+		ID:       34728,
+		Name:     "normal-acct",
+		Platform: service.PlatformAnthropic,
+	}
+	setOpsSelectedAccountModel(c, normalAcct)
+	require.Equal(t, int64(34728), c.Request.Context().Value(ctxkey.AccountID))
+	require.Equal(t, false, c.Request.Context().Value(ctxkey.AccountCircuitBreakerDisabled))
+
+	// ID-only selection after a disabled account must also reset the disabled flag.
+	setOpsSelectedAccountModel(c, disabledAcct)
+	require.Equal(t, true, c.Request.Context().Value(ctxkey.AccountCircuitBreakerDisabled))
+	setOpsSelectedAccount(c, 34729, service.PlatformAnthropic)
+	require.Equal(t, int64(34729), c.Request.Context().Value(ctxkey.AccountID))
+	require.Equal(t, false, c.Request.Context().Value(ctxkey.AccountCircuitBreakerDisabled))
+}
+
 func (r *ingressRejectSettingRepo) GetValue(context.Context, string) (string, error) {
 	r.getValueCalls++
 	return "", service.ErrSettingNotFound
@@ -1833,6 +1865,12 @@ func TestParseOpsSSEFailure_TopLevelErrorsAndUnknownStatus(t *testing.T) {
 			body:       "event: response.failed\ndata: {\"type\":\"response.failed\",\"error\":{\"code\":\"new_provider_code\",\"message\":\"failed\"}}\n\n",
 			wantType:   "upstream_error",
 			wantStatus: http.StatusBadGateway,
+		},
+		{
+			name:       "codex unsupported capability without error type",
+			body:       "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"codex_unsupported_capability\",\"message\":\"codex 暂不支持音频或视频输入\"}}}\n\n",
+			wantType:   "invalid_request_error",
+			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name:       "explicit terminal status",

@@ -517,11 +517,25 @@ func setOpsSelectedAccount(c *gin.Context, accountID int64, platform string, acc
 			name = strings.TrimSpace(accountName[0])
 		}
 		// Publish strings with the selected ID, never a mutable account object.
-		// An ID-only selection must also clear the previous account's name.
+		// An ID-only selection must also clear the previous account's name and
+		// circuit-breaker override so failover never leaks per-account state.
 		ctx = context.WithValue(ctx, ctxkey.AccountName, name)
+		ctx = context.WithValue(ctx, ctxkey.AccountCircuitBreakerDisabled, false)
 		if p := strings.TrimSpace(platform); p != "" {
 			ctx = context.WithValue(ctx, ctxkey.Platform, p)
 		}
+		c.Request = c.Request.WithContext(ctx)
+		c.Set(service.UsageInflightRequestContextKey, ctx)
+	}
+}
+
+func setOpsSelectedAccountModel(c *gin.Context, account *service.Account) {
+	if c == nil || account == nil || account.ID <= 0 {
+		return
+	}
+	setOpsSelectedAccount(c, account.ID, account.Platform, account.Name)
+	if !account.IsCircuitBreakerEnabled() && c.Request != nil {
+		ctx := context.WithValue(c.Request.Context(), ctxkey.AccountCircuitBreakerDisabled, true)
 		c.Request = c.Request.WithContext(ctx)
 		c.Set(service.UsageInflightRequestContextKey, ctx)
 	}
@@ -2891,7 +2905,10 @@ func inferResponsesFailedOpsErrorType(code string) string {
 		return "rate_limit_error"
 	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
 		return "permission_error"
-	case "invalid_request", "context_length_exceeded":
+	case "invalid_request", "context_length_exceeded",
+		"codex_unsupported_capability", "subscription_sharing_unsupported_capability",
+		"audio_input_not_supported", "audio_not_supported", "unsupported_audio_input",
+		"video_read_not_supported":
 		return "invalid_request_error"
 	case "server_is_overloaded":
 		return "overloaded_error"
@@ -2933,7 +2950,10 @@ func inferStreamFailureStatus(c *gin.Context, parsed parsedOpsError) int {
 		return http.StatusTooManyRequests
 	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
 		return http.StatusForbidden
-	case "invalid_request", "context_length_exceeded":
+	case "invalid_request", "context_length_exceeded",
+		"codex_unsupported_capability", "subscription_sharing_unsupported_capability",
+		"audio_input_not_supported", "audio_not_supported", "unsupported_audio_input",
+		"video_read_not_supported":
 		return http.StatusBadRequest
 	case "server_is_overloaded":
 		return http.StatusServiceUnavailable

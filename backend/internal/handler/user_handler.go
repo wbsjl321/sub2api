@@ -85,6 +85,20 @@ func (h *UserHandler) SetBalanceNotifyService(svc *service.BalanceNotifyService)
 	h.balanceNotifyService = svc
 }
 
+// SetPasswordAttemptLimiter injects the isolated per-user password-change attempt
+// limiter into UserService and AuthService (never shared with 2fa:verify:user:).
+func (h *UserHandler) SetPasswordAttemptLimiter(limiter service.APIKeyPasswordAttemptLimiter) {
+	if h == nil {
+		return
+	}
+	if h.userService != nil {
+		h.userService.SetPasswordAttemptLimiter(limiter)
+	}
+	if h.authService != nil {
+		h.authService.SetPasswordAttemptLimiter(limiter)
+	}
+}
+
 // GetBalanceNotifyStatus returns real-time balance alert & exhaustion countdown status.
 // GET /api/v1/user/balance-notify/status
 func (h *UserHandler) GetBalanceNotifyStatus(c *gin.Context) {
@@ -626,9 +640,26 @@ func (h *UserHandler) UnbindIdentity(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if unbound && h.authService != nil {
-		if err := h.authService.RevokeAllUserTokens(c.Request.Context(), subject.UserID); err != nil {
-			response.ErrorFrom(c, err)
+	if unbound {
+		revokeCtx, cancelRevoke := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancelRevoke()
+
+		var revokeErr error
+		if h.authService != nil {
+			if err := h.authService.RevokeAllUserTokens(revokeCtx, subject.UserID); err != nil {
+				revokeErr = err
+				h.authService.RevokePersonalAPIKeyQuietly(revokeCtx, subject.UserID, "identity unbind")
+			}
+		}
+		if h.totpService != nil {
+			if err := h.totpService.RevokeTwoFactorGrantsForUser(revokeCtx, subject.UserID); err != nil {
+				slog.Warn("revoke two-factor grants after identity unbind failed",
+					"user_id", subject.UserID, "error", err)
+			}
+		}
+		clearAllTwoFactorGrantCookies(c)
+		if revokeErr != nil {
+			response.ErrorFrom(c, revokeErr)
 			return
 		}
 	}

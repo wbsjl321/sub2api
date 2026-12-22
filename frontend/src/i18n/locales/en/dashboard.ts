@@ -386,7 +386,19 @@ export default {
       passkeyFailed: 'Passkey verification failed. Please retry.',
       reverify: 'Verification expired. Please verify again.',
       factorMismatch: 'This key was sealed with "{factor}" verification; use the same method again.',
-      factorUnavailable: 'The "{factor}" method used when this key was created is unavailable, so the plaintext cannot be revealed. Rotate a new key.'
+      factorUnavailable: 'The "{factor}" method used when this key was created is unavailable, so the plaintext cannot be revealed. Rotate a new key.',
+      oldPasswordTitle: 'Decrypt with your previous password',
+      oldPasswordDescription: 'Your current login password passed verification, but local decryption did not match.',
+      oldPasswordNotice: 'Your current login password passed server verification. If this key was sealed before a password change, enter that previous password below to decrypt it locally with no extra server request. After unlocking, we will try to re-seal it with your current login password.',
+      oldPasswordLabel: 'Previous login password',
+      oldPasswordPlaceholder: 'Enter the login password used when this key was sealed',
+      oldPasswordHint: 'Used locally in this browser only and never sent to the server.',
+      oldPasswordRequired: 'Enter your previous login password.',
+      oldPasswordWrong: 'That previous password could not decrypt this key either. Try another password you used before, or rotate a new key.',
+      oldPasswordSubmit: 'Decrypt with old password',
+      resealSaving: 'Re-sealing this key with your current login password…',
+      resealSaved: 'Re-sealed with your current login password. Next time you can unlock it with your current password.',
+      resealFailed: 'Decrypted and ready to copy, but automatic re-sealing failed. Future views will still need the previous password, or you can create a new key.'
     },
     // Created without the opt-in: no ciphertext, rotate is the only path.
     noSeal: {
@@ -781,7 +793,7 @@ export default {
     inflightLoadFailed: 'Could not load in-flight requests. Use the refresh button above to retry.',
     inflightScheduling: 'Waiting for an account',
     inflightGroupPending: 'Waiting for a group',
-    requestIdPlaceholder: 'X-Request-Id / X-Client-Request-Id / msg_...; =exact, ^prefix',
+    requestIdPlaceholder: 'Enter Request ID...',
     inflightRunningHint: 'Still running. Duration and cost update when you refresh.',
     inflightElapsed: 'Elapsed',
     firstToken: 'First Token',

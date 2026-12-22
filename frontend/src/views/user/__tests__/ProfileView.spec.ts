@@ -426,5 +426,12 @@ describe('ProfileView', () => {
     const section = wrapper.get('[data-testid="profile-webhook-channels"]')
     expect(section.attributes('data-feishu')).toBe('true')
     expect(section.attributes('data-wecom')).toBe('false')
+
+    const tabListClasses = wrapper.get('[data-testid="profile-tabs-toolbar"] [role="tablist"]').classes()
+    expect(tabListClasses).toContain('overflow-y-hidden')
+    expect(tabListClasses).toContain('[scrollbar-width:none]')
+    expect(tabListClasses).toContain('[&::-webkit-scrollbar]:hidden')
+    expect(tabListClasses).not.toContain('max-md:[scrollbar-width:none]')
+    expect(tabListClasses).not.toContain('max-md:[&::-webkit-scrollbar]:hidden')
   })
 })

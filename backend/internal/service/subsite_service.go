@@ -147,12 +147,42 @@ type SubsiteGroupConfig struct {
 	AllowImageGeneration    *bool     `json:"allow_image_generation,omitempty"`
 	ImageRateMultiplier     *float64  `json:"image_rate_multiplier,omitempty"`
 	DisabledModels          []string  `json:"disabled_models,omitempty"`
+	CCSPreferredModel       string    `json:"ccs_preferred_model,omitempty"`
 	AllowImageGenerationSet bool      `json:"-"`
 	ImageRateMultiplierSet  bool      `json:"-"`
 	DisabledModelsSet       bool      `json:"-"`
+	CCSPreferredModelSet    bool      `json:"-"`
 	SortOrder               int       `json:"sort_order"`
 	CreatedAt               time.Time `json:"created_at"`
 	UpdatedAt               time.Time `json:"updated_at"`
+}
+
+const SubsiteMaxCCSPreferredModelRunes = 128
+
+// NormalizeCCSPreferredModel validates and normalizes an optional preset model ID
+// for "Import to CCS": trims outer ASCII spaces, rejects control characters (including
+// newlines/tabs) and oversized values (>128 runes), and allows empty string to clear.
+func NormalizeCCSPreferredModel(raw string) (string, error) {
+	trimmed := strings.Trim(raw, " ")
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", infraerrors.BadRequest(
+				"INVALID_CCS_PREFERRED_MODEL",
+				"ccs_preferred_model must not contain control characters",
+			)
+		}
+	}
+	trimmed = strings.TrimSpace(trimmed)
+	if trimmed == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(trimmed) > SubsiteMaxCCSPreferredModelRunes {
+		return "", infraerrors.BadRequest(
+			"INVALID_CCS_PREFERRED_MODEL",
+			fmt.Sprintf("ccs_preferred_model exceeds maximum %d characters", SubsiteMaxCCSPreferredModelRunes),
+		)
+	}
+	return trimmed, nil
 }
 
 // NormalizeSubsiteDisabledModels validates and normalizes a subsite group's
@@ -207,15 +237,25 @@ func NormalizeSubsiteDisabledModels(raw []string) ([]string, error) {
 // SubsiteGroupDisplayPatch selectively updates display metadata on a
 // subsite_group_configs row without touching unspecified columns.
 type SubsiteGroupDisplayPatch struct {
-	DisplayName     *string
-	Description     *string
-	HideDescription *bool
+	DisplayName       *string
+	Description       *string
+	HideDescription   *bool
+	CCSPreferredModel *string
 }
 
 // SubsiteGroupDisplayRepository is an optional SubsiteRepository extension
 // providing atomic partial display-metadata upserts on subsite_group_configs.
 type SubsiteGroupDisplayRepository interface {
 	UpsertGroupDisplay(ctx context.Context, subsiteID, groupID int64, patch SubsiteGroupDisplayPatch, defaultRateMultiplier float64) (*SubsiteGroupConfig, error)
+}
+
+// SubsiteTimezoneOverviewRepository is an optional SubsiteRepository extension
+// providing timezone-aware dashboard summary and 30-day trend queries backed by
+// pre-aggregated subsite_usage_hourly (+ pre-hourly subsite_usage_daily fallback)
+// without scanning usage_logs.
+type SubsiteTimezoneOverviewRepository interface {
+	GetDashboardSummaryByTimezone(ctx context.Context, subsiteID int64, now time.Time, tzName string, loc *time.Location) (*SubsiteDashboardSummary, error)
+	QueryUsageDailyByTimezone(ctx context.Context, subsiteID int64, startLocalDay, endLocalDay time.Time, tzName string, loc *time.Location) ([]SubsiteUsageDaily, error)
 }
 
 type SubsiteUserGroupRate struct {
@@ -2585,8 +2625,10 @@ func (s *SubsiteService) AdminUpdateSubsiteConfig(ctx context.Context, subsiteID
 		}
 		input.MainSiteAffPolicy = &policy
 	}
-	if input.MaxMarkupRatio != nil && (math.IsNaN(*input.MaxMarkupRatio) || math.IsInf(*input.MaxMarkupRatio, 0) || *input.MaxMarkupRatio < 1.0 || *input.MaxMarkupRatio > 20.0) {
-		return nil, infraerrors.BadRequest("INVALID_MAX_MARKUP_RATIO", "max_markup_ratio must be between 1.0 and 20.0")
+	// max_markup_ratio is retained for schema backward compatibility only (uncapped subsite pricing);
+	// guard only against non-finite values or PostgreSQL NUMERIC(12,6) overflow (0 < v <= 999999).
+	if input.MaxMarkupRatio != nil && (math.IsNaN(*input.MaxMarkupRatio) || math.IsInf(*input.MaxMarkupRatio, 0) || *input.MaxMarkupRatio <= 0 || *input.MaxMarkupRatio > 999999) {
+		return nil, infraerrors.BadRequest("INVALID_MAX_MARKUP_RATIO", "max_markup_ratio must be a positive number <= 999999")
 	}
 	if input.CommissionFreezeDays != nil && (*input.CommissionFreezeDays < 0 || *input.CommissionFreezeDays > 365) {
 		return nil, infraerrors.BadRequest("INVALID_FREEZE_DAYS", "commission_freeze_days must be between 0 and 365")
