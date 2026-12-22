@@ -178,6 +178,12 @@ const quickRechargeHeading = computed(() => headerT('billing.rechargeChannels.qu
 const headerRechargeLinks = computed(() => {
   if (!user.value || authStore.isAdmin || authStore.isSimpleMode || appStore.backendModeEnabled) return []
   const links: Array<{ to: string; label: string; icon: string; iconClass: string }> = []
+  links.push({
+    to: '/redeem',
+    label: headerT('billing.useRedeemCode', '兑换码'),
+    icon: 'i-lucide-gift',
+    iconClass: 'text-violet-600 dark:text-violet-400',
+  })
   if (appStore.cachedPublicSettings?.payment_enabled !== false) {
     links.push({
       to: '/purchase',
@@ -194,12 +200,6 @@ const headerRechargeLinks = computed(() => {
       iconClass: 'text-emerald-600 dark:text-emerald-400',
     })
   }
-  links.push({
-    to: '/redeem',
-    label: headerT('billing.useRedeemCode', '兑换码'),
-    icon: 'i-lucide-gift',
-    iconClass: 'text-violet-600 dark:text-violet-400',
-  })
   links.push({
     to: '/billing',
     label: headerT('billing.title', '账单'),

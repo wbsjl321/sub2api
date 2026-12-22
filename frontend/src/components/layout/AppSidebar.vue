@@ -387,7 +387,6 @@ const showSubscriptions = computed(() => !!authStore.user && subscriptionStore.h
 // which handles the opt-in vs opt-out fallback when settings haven't loaded
 // yet. Admin-only flags (not in public settings) stay inline below.
 const flagChannelMonitor = makeSidebarFlag(FeatureFlags.channelMonitor)
-const flagPayment = makeSidebarFlag(FeatureFlags.payment)
 const flagCrypto = makeSidebarFlag(FeatureFlags.crypto)
 const flagAvailableChannels = () =>
   !isTenantIsolated.value && isFeatureFlagEnabled(FeatureFlags.availableChannels)
@@ -425,10 +424,9 @@ const sidebarFormattedTodayUsed = computed(() => {
   return formatSidebarMoney(todayCost.value ?? 0)
 })
 const unifiedRechargePath = computed(() => {
-  if (!authStore.isSimpleMode && flagPayment()) return '/purchase'
-  if (flagCrypto()) return '/deposit'
-  if (!authStore.isSimpleMode) return '/redeem'
-  return ''
+  // 默认进入兑换码充值；在线充值仍从充值方式导航/快捷菜单进入
+  if (authStore.isSimpleMode) return flagCrypto() ? '/deposit' : ''
+  return '/redeem'
 })
 const sidebarRechargePath = computed(() => (authStore.isSimpleMode ? '' : unifiedRechargePath.value))
 const isRechargeRouteActive = computed(
@@ -437,10 +435,13 @@ const isRechargeRouteActive = computed(
 
 function buildRechargeNavItem(): NavItem[] {
   if (!unifiedRechargePath.value) return []
+  const isRedeem = unifiedRechargePath.value === '/redeem'
   return [{
     path: unifiedRechargePath.value,
-    label: t('billing.rechargeChannels.onlineTitle'),
-    icon: 'i-lucide-credit-card',
+    label: isRedeem
+      ? t('billing.rechargeChannels.redeemTitle')
+      : t('billing.rechargeChannels.onlineTitle'),
+    icon: isRedeem ? 'i-lucide-gift' : 'i-lucide-credit-card',
     active: isRechargeRouteActive.value,
   }]
 }

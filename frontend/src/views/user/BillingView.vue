@@ -1222,6 +1222,15 @@ const bonusBalance = computed(() =>
 const billingRechargeChannels = computed(() => {
   if (authStore.isSimpleMode) return []
   const items: Array<{ id: string; to: string; testId: string; icon: string; iconClass: string; title: string; desc: string }> = []
+  items.push({
+    id: 'redeem',
+    to: '/redeem',
+    testId: 'billing-redeem-cta',
+    icon: 'i-lucide-gift',
+    iconClass: 'bg-violet-500/12 text-violet-600 dark:text-violet-400 group-hover:bg-violet-500/18',
+    title: t('billing.rechargeChannels.redeemTitle'),
+    desc: t('billing.rechargeChannels.redeemDesc'),
+  })
   if (paymentEnabled.value) {
     items.push({
       id: 'payment',
@@ -1244,15 +1253,6 @@ const billingRechargeChannels = computed(() => {
       desc: t('billing.rechargeChannels.usdtDesc'),
     })
   }
-  items.push({
-    id: 'redeem',
-    to: '/redeem',
-    testId: 'billing-redeem-cta',
-    icon: 'i-lucide-gift',
-    iconClass: 'bg-violet-500/12 text-violet-600 dark:text-violet-400 group-hover:bg-violet-500/18',
-    title: t('billing.rechargeChannels.redeemTitle'),
-    desc: t('billing.rechargeChannels.redeemDesc'),
-  })
   return items
 })
 
