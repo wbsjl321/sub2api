@@ -729,11 +729,21 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateAccountCircuitBreakerExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	if err := ValidateCountTokensRateLimitFallbackExtra(accountExtra); err != nil {
+		return nil, err
+	}
 	delete(accountExtra, UpstreamBalancePauseExtraKey)
 	delete(accountExtra, UpstreamBalanceAlertStateExtraKey)
 	createInput := *input
 	if !createInput.SkipCreateDefaults {
-		createInput.Credentials, accountExtra, createInput.ProbeEnabled, createInput.RateSyncEnabled = applyAPIKeyAccountCreateDefaults(
+		var createDefaults *APIKeyAccountCreateDefaults
+		if s.settingService != nil {
+			loadedDefaults, defErr := s.settingService.GetAPIKeyAccountCreateDefaults(ctx)
+			if defErr == nil && loadedDefaults != nil {
+				createDefaults = loadedDefaults
+			}
+		}
+		createInput.Credentials, accountExtra, createInput.ProbeEnabled, createInput.RateSyncEnabled = applyAPIKeyAccountCreateDefaultsWithConfig(
 			createInput.Platform,
 			createInput.Type,
 			createInput.Credentials,
@@ -741,9 +751,13 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 			createInput.ProbeEnabled,
 			createInput.RateSyncEnabled,
 			createInput.RateMultiplier,
+			createDefaults,
 		)
 	}
 	if err := ValidateUpstreamBalanceAlertExtra(accountExtra); err != nil {
+		return nil, err
+	}
+	if err := ValidateUpstreamRateGuardExtra(accountExtra); err != nil {
 		return nil, err
 	}
 	accountExtra = applyDefaultModelWhitelistAutoSyncOnCreate(createInput.Type, createInput.Credentials, accountExtra)
@@ -901,6 +915,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, err
 		}
 		if err := ValidateAccountCircuitBreakerExtra(normalizedExtra); err != nil {
+			return nil, err
+		}
+		if err := ValidateCountTokensRateLimitFallbackExtra(normalizedExtra); err != nil {
 			return nil, err
 		}
 		delete(normalizedExtra, UpstreamBalanceAlertStateExtraKey)
@@ -1439,6 +1456,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	if err := ValidateAccountCircuitBreakerExtra(updates); err != nil {
 		return err
 	}
+	if err := ValidateCountTokensRateLimitFallbackExtra(updates); err != nil {
+		return err
+	}
 	if err := ValidateUpstreamBalanceAlertExtra(updates); err != nil {
 		return err
 	}
@@ -1499,6 +1519,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			return nil, err
 		}
 	}
+	clearModelWhitelistAutoSync := false
+	if input.Extra != nil {
+		if raw, exists := input.Extra[ModelWhitelistAutoSyncExtraKey]; exists && raw == nil {
+			clearModelWhitelistAutoSync = true
+		}
+	}
 	if err := ValidateModelWhitelistAutoSyncExtra(input.Extra); err != nil {
 		return nil, err
 	}
@@ -1506,6 +1532,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		return nil, err
 	}
 	if err := ValidateAccountCircuitBreakerExtra(input.Extra); err != nil {
+		return nil, err
+	}
+	if err := ValidateCountTokensRateLimitFallbackExtra(input.Extra); err != nil {
 		return nil, err
 	}
 	if err := ValidateUpstreamBalanceAlertExtra(input.Extra); err != nil {
@@ -1687,6 +1716,12 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		Extra:                      input.Extra,
 		ProbeEnabled:               input.ProbeEnabled,
 		EnsureCodexFingerprintSeed: ShouldEnsureCodexFingerprintSeedForExtraUpdates(input.Extra),
+	}
+	if clearModelWhitelistAutoSync {
+		if repoUpdates.Extra == nil {
+			repoUpdates.Extra = make(map[string]any)
+		}
+		repoUpdates.Extra[ModelWhitelistAutoSyncExtraKey] = nil
 	}
 	if input.ProbeEnabled != nil {
 		if repoUpdates.Extra == nil {

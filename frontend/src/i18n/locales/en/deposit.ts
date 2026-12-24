@@ -16,6 +16,16 @@ export default {
       // Missing evidence is not a problem: say we are still checking.
       unknown: 'Checking status',
     },
+    // Compact micro-badge shown on network chips only when degraded/blocked.
+    networkChipAlert: {
+      slow: 'Slow',
+      delayed: 'Delayed',
+      paused: 'Paused',
+      stalled: 'Issue',
+    },
+    sharedAddressRailEvm: 'Shared EVM',
+    sharedAddressRailCount: '{n} shared',
+    sharedAddressNote: 'Shared by {chains}',
     // The badge carries the arrival time, so users do not have to look elsewhere.
     networkStatusDetail: {
       availableEta: 'Available · about {time} to credit',
@@ -58,9 +68,9 @@ export default {
     rateLabel: 'Credit rate',
     rateBonusBadge: 'Includes +{percent}% bonus',
     settlementBonusBadge: '+{percent}% deposit bonus',
-    rateSourceOkx: 'OKX C2C reference avg · 10 min refresh',
-    rateSourceOkxUpdated: 'OKX C2C reference avg · updated {time}',
-    settlementOkxPending: 'Settled automatically at the OKX C2C lowest-10 average when credited',
+    rateSourceOkx: 'Binance/OKX C2C avg · 10m refresh',
+    rateSourceOkxUpdated: 'Binance/OKX C2C avg · {time}',
+    settlementOkxPending: 'Settled automatically at the Binance & OKX C2C lowest-5 avg when credited',
     balanceUnits: 'balance units',
     minLabel: 'Minimum credit amount',
     maxLabel: 'Automatic credit limit per transfer',

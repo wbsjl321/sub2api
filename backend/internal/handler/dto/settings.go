@@ -391,6 +391,8 @@ type SystemSettings struct {
 	InvoiceCNYToBalanceRate        float64 `json:"invoice_cny_to_balance_rate"`
 	InvoiceDefaultItem             string  `json:"invoice_default_item"`
 	InvoiceMinAmountCNY            float64 `json:"invoice_min_amount_cny"`
+	InvoiceAutoApproveEnabled      bool    `json:"invoice_auto_approve_enabled"`
+	InvoiceAutoApproveMaxAmountCNY float64 `json:"invoice_auto_approve_max_amount_cny"`
 	InvoiceWebhookURL              string  `json:"invoice_webhook_url"`
 	InvoiceWebhookSecretConfigured bool    `json:"invoice_webhook_secret_configured"`
 
@@ -431,9 +433,10 @@ type SystemSettings struct {
 	CyberSessionBlockTTLSeconds int  `json:"cyber_session_block_ttl_seconds"`
 
 	// Affiliate (邀请返利) feature switch & withdrawal config
-	AffiliateEnabled             bool    `json:"affiliate_enabled"`
-	AffiliateWithdrawalEnabled   bool    `json:"affiliate_withdrawal_enabled"`
-	AffiliateMinWithdrawalAmount float64 `json:"affiliate_min_withdrawal_amount"`
+	AffiliateEnabled               bool    `json:"affiliate_enabled"`
+	AffiliateWithdrawalEnabled     bool    `json:"affiliate_withdrawal_enabled"`
+	AffiliateWithdrawalAutoApprove bool    `json:"affiliate_withdrawal_auto_approve"`
+	AffiliateMinWithdrawalAmount   float64 `json:"affiliate_min_withdrawal_amount"`
 
 	// OpenAI fast/flex policy
 	OpenAIFastPolicySettings *OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"`

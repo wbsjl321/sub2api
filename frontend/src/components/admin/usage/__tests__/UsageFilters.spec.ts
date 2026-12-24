@@ -20,7 +20,7 @@ const messages: Record<string, string> = {
   'usage.ws': 'WS',
   'usage.stream': 'Stream',
   'usage.sync': 'Sync',
-  'usage.claudeRefusal': 'Claude policy refusal',
+  'usage.claudeRefusal': 'Policy refusal',
   'usage.upstreamZeroOutput': 'Upstream zero output',
   'usage.compactionFilter': 'Request Kind',
   'usage.allCompactionTypes': 'All Requests',
@@ -659,8 +659,8 @@ describe('UsageFilters — native compaction filter', () => {
     )
     expect(compactionSelect).toBeDefined()
     expect(compactionSelect!.props('options')).toEqual([
-      { value: null, label: 'All Requests', icon: 'i-lucide-layers' },
-      { value: true, label: 'Compaction Only', icon: 'i-lucide-minimize-2' },
+      { value: null, label: 'All Requests', icon: 'i-kubai-layers' },
+      { value: true, label: 'Compaction Only', icon: 'i-kubai-minimize' },
     ])
     // 刻意不提供 false：「全部」本身就是“不过滤”，false 没有意义
     expect(compactionSelect!.props('options')).not.toEqual(
@@ -678,7 +678,7 @@ describe('UsageFilters — native compaction filter', () => {
 })
 
 describe('UsageFilters — request type filter', () => {
-  it('offers Claude policy refusal as a request type and writes it to the draft', async () => {
+  it('offers policy refusal as a request type and writes it to the draft', async () => {
     const filters = defaultFilters()
     const wrapper = mountFilters(filters)
 
@@ -688,7 +688,7 @@ describe('UsageFilters — request type filter', () => {
     expect(typeSelect).toBeDefined()
     expect(typeSelect!.props('options')).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ value: 'claude_refusal', label: 'Claude policy refusal' }),
+        expect.objectContaining({ value: 'claude_refusal', label: 'Policy refusal' }),
         expect.objectContaining({ value: 'upstream_zero_output', label: 'Upstream zero output' }),
       ])
     )
@@ -1054,7 +1054,7 @@ describe('UsageFilters — custom fetchers and scoped visibility props', () => {
     const groupField = fieldByLabel(wrapper, 'Group')
     const select = groupField.findComponent(SelectStub)
     expect(select.props('options')).toEqual([
-      { value: null, label: 'All Groups', icon: 'i-lucide-layers' },
+      { value: null, label: 'All Groups', icon: 'i-kubai-layers' },
       { value: 1, label: 'Claude Pool', platformIcon: 'anthropic' },
       { value: 2, label: 'DeepSeek Official', platformIcon: 'deepseek' },
     ])

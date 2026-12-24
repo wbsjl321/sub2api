@@ -67,7 +67,10 @@ describe('useSiteTheme', () => {
     for (const token of ['--app-page-bg', '--ui-bg:', '--ui-border:']) {
       expect(dark).not.toContain(token)
     }
-    for (const token of ['--ui-radius', '--font-sans', 'font-family']) {
+    // Default radius is always emitted so CSS stays aligned with DEFAULT_SITE_THEME.theme_radius.
+    expect(light).toContain(`--ui-radius:${DEFAULT_SITE_THEME.theme_radius}rem;`)
+    expect(dark).toContain(`--ui-radius:${DEFAULT_SITE_THEME.theme_radius}rem;`)
+    for (const token of ['--font-sans', 'font-family']) {
       expect(out).not.toContain(token)
     }
     expectNoFontDownload(out)
@@ -144,16 +147,30 @@ describe('useSiteTheme', () => {
     expect(hex('--ui-primary')).toBe('#61a3f5')
     expect(buildSiteThemeCss({ ...DEFAULT_SITE_THEME, theme_primary: 'green' })).toContain(`--ui-color-primary-400:${paletteColor('green', 400)};`)
 
-    // Unchecked dark-theme switch track border must achieve >= 3:1 contrast against all dark surfaces
+    // Unchecked dark-theme switch track border must use semantic tokens and achieve >= 3:1 contrast against all dark surfaces
+    const resolveDarkToken = (tokenOrHex: string | undefined) => {
+      if (!tokenOrHex) return undefined
+      const varMatch = tokenOrHex.match(/^var\((--[\w-]+)\)$/)
+      return varMatch ? hex(varMatch[1]) : tokenOrHex
+    }
     const darkSwitchRule = block(stylesheet, ".dark [role='switch'][data-state='unchecked'] {")
-    const switchBorder = darkSwitchRule.match(/#([0-9a-f]{6})/gi)?.[1]
-    const switchBg = darkSwitchRule.match(/background-color:\s*(#[0-9a-f]{6})/i)?.[1]
+    const switchBorderRaw = darkSwitchRule.match(/inset\s+0\s+0\s+0\s+1px\s+(var\(--[\w-]+\)|#[0-9a-f]{6})/i)?.[1]
+    const switchBgRaw = darkSwitchRule.match(/background-color:\s*(var\(--[\w-]+\)|#[0-9a-f]{6})/i)?.[1]
+    expect(switchBorderRaw).toBe('var(--app-control-border)')
+    expect(switchBgRaw).toBe('var(--ui-bg-accented)')
+    const switchBorder = resolveDarkToken(switchBorderRaw)
+    const switchBg = resolveDarkToken(switchBgRaw)
     expect(switchBorder).toBeTruthy()
     expect(switchBg).toBeTruthy()
     for (const background of [...surfaces, switchBg!]) {
       const ratio = (luminance(switchBorder!) + 0.05) / (luminance(background) + 0.05)
       expect(ratio, `dark unchecked switch border ${switchBorder} on ${background}`).toBeGreaterThanOrEqual(3.0)
     }
+    // Keep default CSS radius and Kubai dark-mode background sync aligned across both modes
+    const lightRoot = block(stylesheet, ':root {')
+    expect(lightRoot).toContain('--ui-radius: 0.375rem;')
+    expect(lightRoot).toContain('--kl-bg: var(--ui-bg);')
+    expect(dark).toContain('--kl-bg: var(--ui-bg);')
   })
 
   it('applies a chromatic primary to both modes: Nuxt UI, the legacy --c-primary scale and the console tokens', () => {
@@ -171,7 +188,8 @@ describe('useSiteTheme', () => {
     expect(block(out, 'html:root.dark :is(.console-signal,')).toContain('--signal-accent:color-mix(in oklab, var(--ui-color-primary-400) 84%, var(--ui-color-neutral-400));')
   })
 
-  it('writes radius and a font stack only when they differ from the default, without downloading fonts', () => {
+  it('always writes --ui-radius and writes a font stack only when it differs from the default, without downloading fonts', () => {
+    expect(css()).toContain('--ui-radius:0.375rem;')
     applySiteTheme({ ...DEFAULT_SITE_THEME, theme_radius: 0, theme_font: 'inter' })
     expect(css()).toContain('--ui-radius:0rem;')
     expect(css()).toContain("--font-sans:'Inter', system-ui")
@@ -181,10 +199,12 @@ describe('useSiteTheme', () => {
 
     applySiteTheme({ ...DEFAULT_SITE_THEME, theme_font: 'noto-sans-sc' })
     expect(document.querySelectorAll(`#${SITE_THEME_STYLE_ID}`)).toHaveLength(1)
+    expect(css()).toContain('--ui-radius:0.375rem;')
     expect(css()).toContain("--font-sans:'Noto Sans SC', system-ui")
     expectNoFontDownload(css())
 
     applySiteTheme(DEFAULT_SITE_THEME)
+    expect(css()).toContain('--ui-radius:0.375rem;')
     expect(css()).not.toContain('--font-sans')
   })
 
@@ -323,6 +343,7 @@ describe('theme-color meta', () => {
 
   afterEach(async () => {
     root.classList.remove('dark')
+    root.removeAttribute(THEME_SWITCHING_ATTR)
     await settleClassObserver()
     tags().forEach((tag) => tag.remove())
     vi.restoreAllMocks()
@@ -350,7 +371,8 @@ describe('theme-color meta', () => {
     expect(tags().map((tag) => tag.content)).toEqual([LIGHT, LIGHT])
   })
 
-  it('follows a day/night toggle', () => {
+  it('follows a day/night toggle without synchronous getComputedStyle on default neutral palette', () => {
+    const gcsSpy = vi.spyOn(window, 'getComputedStyle')
     const mode = useSiteColorMode()
     syncThemeColor(false)
     expect(tags()[0].content).toBe(LIGHT)
@@ -362,6 +384,23 @@ describe('theme-color meta', () => {
     toggleColorMode()
     expect(mode.isDark.value).toBe(false)
     expect(tags()[0].content).toBe(LIGHT)
+    expect(gcsSpy).not.toHaveBeenCalled()
+  })
+
+  it('uses body.has-console-signal instead of body:has(.console-signal) and skips redundant style writes', () => {
+    const out = buildSiteThemeCss(DEFAULT_SITE_THEME)
+    expect(out).toContain('body.has-console-signal')
+    expect(out).not.toContain('body:has(.console-signal)')
+
+    applySiteTheme(DEFAULT_SITE_THEME)
+    const styleEl = document.getElementById(SITE_THEME_STYLE_ID)!
+    const textContentSetter = vi.spyOn(Node.prototype, 'textContent', 'set')
+    applySiteTheme(DEFAULT_SITE_THEME)
+    expect(textContentSetter).not.toHaveBeenCalled()
+
+    previewSiteTheme({ ...DEFAULT_SITE_THEME, theme_primary: 'green' })
+    expect(textContentSetter).toHaveBeenCalledTimes(1)
+    expect(styleEl.textContent).toContain(paletteColor('green', 500))
   })
 })
 
@@ -373,6 +412,12 @@ describe('day/night switch with the View Transitions API', () => {
   const doc = document as unknown as WithTransitions
   const marked = () => root.hasAttribute(THEME_SWITCHING_ATTR)
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const flushFrames = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve())
+      })
+    })
 
   function installViewTransitions() {
     doc.startViewTransition = vi.fn((update: () => Promise<void>) => {
@@ -393,6 +438,7 @@ describe('day/night switch with the View Transitions API', () => {
   beforeEach(() => {
     localStorage.clear()
     root.classList.remove('dark', 'motion-reduce')
+    root.removeAttribute(THEME_SWITCHING_ATTR)
     transitions = []
     applySiteTheme(DEFAULT_SITE_THEME)
     reducedMotion(false)
@@ -408,17 +454,18 @@ describe('day/night switch with the View Transitions API', () => {
     vi.restoreAllMocks()
     document.getElementById(SITE_THEME_STYLE_ID)?.remove()
   })
-  it('cross-fades a visitor toggle: the class flips inside the transition and the marker clears when it ends', async () => {
+  it('cross-fades a visitor toggle: merges the switching marker into the transition callback and clears it when finished', async () => {
     const mode = useSiteColorMode()
     toggleColorMode()
     expect(transitions).toHaveLength(1)
-    expect(marked()).toBe(true)
-    // A data attribute, not a class: the sakura canvas and the charts watch the class for the mode itself.
+    // Marker is deferred into the VT callback so capturing the old frame triggers zero extra full-tree recalc.
+    expect(marked()).toBe(false)
     expect(root.classList.contains(THEME_SWITCHING_ATTR)).toBe(false)
     expect(root.classList.contains('dark')).toBe(false)
     expect(localStorage.getItem('theme')).toBe('dark')
 
     await transitions[0].update()
+    expect(marked()).toBe(true)
     expect(root.classList.contains('dark')).toBe(true)
     expect(mode.isDark.value).toBe(true)
 
@@ -438,26 +485,36 @@ describe('day/night switch with the View Transitions API', () => {
   it.each([
     ['prefers-reduced-motion', () => reducedMotion(true)],
     ['the motion-reduce class', () => root.classList.add('motion-reduce')]
-  ])('falls back to a plain flip when the visitor asked for reduced motion (%s)', (_name, ask) => {
+  ])('falls back to a single-frame instant flip without theme-transitioning when the visitor asked for reduced motion (%s)', async (_name, ask) => {
     ask()
     toggleColorMode()
     expect(transitions).toHaveLength(0)
-    expect(marked()).toBe(false)
+    expect(root.classList.contains('theme-transitioning')).toBe(false)
     expect(root.classList.contains('dark')).toBe(true)
     expect(localStorage.getItem('theme')).toBe('dark')
+    // Suppresses persistent per-element transitions for the painted frame, then clears after rAF.
+    expect(marked()).toBe(true)
+    await flushFrames()
+    expect(marked()).toBe(false)
   })
 
-  it('falls back to a plain flip when the browser has no View Transitions or refuses to start one', () => {
+  it('falls back to a single-frame instant flip when the browser has no View Transitions or refuses to start one', async () => {
     delete doc.startViewTransition
     toggleColorMode()
     expect(root.classList.contains('dark')).toBe(true)
+    expect(root.classList.contains('theme-transitioning')).toBe(false)
+    expect(marked()).toBe(true)
+    await flushFrames()
     expect(marked()).toBe(false)
 
     doc.startViewTransition = vi.fn(() => { throw new Error('InvalidStateError') })
     toggleColorMode()
     expect(root.classList.contains('dark')).toBe(false)
-    expect(marked()).toBe(false)
+    expect(root.classList.contains('theme-transitioning')).toBe(false)
     expect(localStorage.getItem('theme')).toBe('light')
+    expect(marked()).toBe(true)
+    await flushFrames()
+    expect(marked()).toBe(false)
   })
 
   it('two quick clicks flip twice instead of collapsing into one, and the marker stays until the last one ends', async () => {

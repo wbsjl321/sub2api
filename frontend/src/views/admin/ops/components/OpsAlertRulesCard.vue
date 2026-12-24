@@ -614,9 +614,7 @@ function cancelDelete() {
           :disabled="loading"
           @click="load"
         >
-          <svg class="h-3.5 w-3.5" :class="{ 'animate-spin motion-reduce:animate-none': loading }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <UIcon name="i-kubai-rotate-cw" class="size-3.5" :class="{ 'animate-spin motion-reduce:animate-none': loading }" aria-hidden="true" />
           {{ t('common.refresh') }}
         </button>
       </div>
@@ -684,7 +682,7 @@ function cancelDelete() {
     </div>
 
     <div v-else class="max-h-[520px] overflow-hidden rounded-xl border border-default">
-      <div class="max-h-[520px] overflow-y-auto overscroll-contain">
+      <div class="max-h-[520px] overflow-x-auto overflow-y-auto overscroll-contain">
         <div v-if="!isDesktopViewport" class="divide-y divide-muted">
           <div v-for="row in sortedRules" :key="row.id" class="space-y-2 p-4">
             <div class="flex items-start justify-between gap-2">

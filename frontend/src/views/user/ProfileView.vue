@@ -8,28 +8,34 @@
 
       <!-- Horizontal tab groups matching Admin SettingsView -->
       <div
-        ref="tabsToolbarRef"
         data-testid="profile-tabs-toolbar"
-        class="profile-tabs-toolbar sticky top-0 z-20 flex min-h-12 items-center border-b border-default bg-(--app-page-bg)/90 px-1 backdrop-blur-md [@media(prefers-reduced-transparency:reduce)]:bg-(--app-page-bg) [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none"
+        class="profile-tabs-toolbar sticky top-0 z-20 flex min-h-12 items-center border-b border-default bg-(--app-page-bg)/98 px-1"
       >
-        <UTabs
-          :model-value="activeTab"
-          :items="profileTabItems"
-          :content="false"
-          variant="link"
-          size="sm"
-          class="min-w-0 flex-1"
-          :ui="{
-            list: 'overflow-x-auto overflow-y-hidden border-b-0 p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-md:pe-6 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] md:pe-0',
-            trigger: 'shrink-0 py-3',
-            indicator: 'bottom-0',
-          }"
-          @update:model-value="selectProfileTab($event as ProfileTab)"
+        <div
+          ref="tabsScrollRef"
+          v-bind="tabsFadeAttrs"
+          :style="tabsFadeMaskStyle"
+          class="profile-tabs-scroll min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          <template #default="{ item }">
-            <span :id="`profile-tab-${item.value}`">{{ item.label }}</span>
-          </template>
-        </UTabs>
+          <UTabs
+            :model-value="activeTab"
+            :items="profileTabItems"
+            :content="false"
+            variant="link"
+            size="sm"
+            class="w-max"
+            :ui="{
+              list: 'border-b-0 p-0 flex-nowrap w-max overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+              trigger: 'shrink-0 py-3 max-sm:min-h-11',
+              indicator: 'bottom-0',
+            }"
+            @update:model-value="selectProfileTab($event as ProfileTab)"
+          >
+            <template #default="{ item }">
+              <span :id="`profile-tab-${item.value}`">{{ item.label }}</span>
+            </template>
+          </UTabs>
+        </div>
       </div>
 
       <!-- Tab: Profile Basics -->
@@ -58,7 +64,7 @@
           v-if="contactInfo"
           color="neutral"
           variant="outline"
-          icon="i-lucide-message-circle"
+          icon="i-kubai-message-circle"
           class="shadow-xs dark:shadow-none"
           :title="t('common.contactSupport')"
           :description="contactInfo"
@@ -148,6 +154,7 @@
 import { computed, getCurrentInstance, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TabsItem } from '@nuxt/ui'
+import { useScrollFadeMask } from '@/composables/useScrollFadeMask'
 import UserPageHeader from '@/components/user/UserPageHeader.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ProfileBalanceNotifyCard from '@/components/user/profile/ProfileBalanceNotifyCard.vue'
@@ -167,10 +174,10 @@ import { useAuthStore } from '@/stores/auth'
 type ProfileTab = 'profile' | 'bindings' | 'security' | 'notifications'
 
 const profileTabs: ReadonlyArray<{ key: ProfileTab; icon: string }> = [
-  { key: 'profile', icon: 'i-lucide-user' },
-  { key: 'bindings', icon: 'i-lucide-link-2' },
-  { key: 'security', icon: 'i-lucide-shield-check' },
-  { key: 'notifications', icon: 'i-lucide-bell' },
+  { key: 'profile', icon: 'i-kubai-user' },
+  { key: 'bindings', icon: 'i-kubai-link-2' },
+  { key: 'security', icon: 'i-kubai-shield-check' },
+  { key: 'notifications', icon: 'i-kubai-bell' },
 ]
 const knownProfileTabs = new Set<ProfileTab>(profileTabs.map((tab) => tab.key))
 
@@ -186,16 +193,14 @@ function onTotpStatusChange(): void {
   totpStatusVersion.value += 1
 }
 const activeTab = ref<ProfileTab>('profile')
-const tabsToolbarRef = ref<HTMLElement | null>(null)
-
-function scrollActiveTabIntoView(): void {
-  const activeTrigger = tabsToolbarRef.value?.querySelector<HTMLElement>(
-    '[role="tab"][data-state="active"], [role="tab"][aria-selected="true"]',
-  )
-  if (activeTrigger && typeof activeTrigger.scrollIntoView === 'function') {
-    activeTrigger.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }
-}
+const tabsScrollRef = ref<HTMLElement | null>(null)
+const {
+  fadeAttrs: tabsFadeAttrs,
+  fadeMaskStyle: tabsFadeMaskStyle,
+  scrollActiveIntoView: scrollActiveTabIntoView,
+  update: updateTabsFade,
+} = useScrollFadeMask(tabsScrollRef)
+const ACTIVE_PROFILE_TAB_SELECTOR = '[role="tab"][data-state="active"], [role="tab"][aria-selected="true"]'
 
 const rawContactInfo = ref('')
 const contactInfo = computed(() => {
@@ -363,17 +368,15 @@ watch(
 )
 watch(
   activeTab,
-  async () => {
-    await nextTick()
-    scrollActiveTabIntoView()
+  () => {
+    void scrollActiveTabIntoView(ACTIVE_PROFILE_TAB_SELECTOR)
   },
   { flush: 'post' },
 )
 
 onMounted(async () => {
   syncTabFromRoute()
-  await nextTick()
-  scrollActiveTabIntoView()
+  await scrollActiveTabIntoView(ACTIVE_PROFILE_TAB_SELECTOR)
 
   const profileRefresh = authStore.refreshUser({ force: true }).catch((error) => {
     console.error('Failed to refresh profile:', error)
@@ -388,5 +391,7 @@ onMounted(async () => {
     })
 
   await Promise.all([profileRefresh, settingsLoad])
+  await nextTick()
+  updateTabsFade()
 })
 </script>

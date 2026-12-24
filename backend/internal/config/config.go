@@ -854,9 +854,15 @@ const DefaultPricingFallbackFile = "./resources/model-pricing/model_prices_and_c
 // DefaultPricingRemoteURL 是模型定价数据的默认远程地址（models.dev 公开 API）。
 const DefaultPricingRemoteURL = "https://models.dev/api.json"
 
+// DefaultPricingOpenRouterDecisionsURL 是 OpenRouter 决策模型（output_modalities=decisions）
+// 的公开定价目录地址，用于补齐 models.dev / LiteLLM 未收录的 System One 决策模型价格。
+const DefaultPricingOpenRouterDecisionsURL = "https://openrouter.ai/api/v1/models?output_modalities=decisions"
+
 type PricingConfig struct {
 	// 价格数据远程URL（默认使用 models.dev API，亦兼容 LiteLLM 扁平 JSON）
 	RemoteURL string `mapstructure:"remote_url"`
+	// OpenRouter 决策模型补充定价目录URL（可选；留空关闭远端同步）
+	OpenRouterDecisionsURL string `mapstructure:"openrouter_decisions_url"`
 	// 哈希校验文件URL（可选；留空时自动使用 ETag/If-None-Match 条件刷新，旧 LiteLLM 源可配置 .sha256）
 	HashURL string `mapstructure:"hash_url"`
 	// 本地数据目录
@@ -1393,6 +1399,42 @@ type GatewayConfig struct {
 	FilesMaxPerUser int `mapstructure:"files_max_per_user"`
 	// FilesSpoolBudgetBytes caps total concurrent on-disk temp-spool bytes for /v1/files uploads (0 uses 1 GiB).
 	FilesSpoolBudgetBytes int64 `mapstructure:"files_spool_budget_bytes"`
+	// VideoBridgeEnabled gates cross-node video staging and local video bridge execution (default false).
+	VideoBridgeEnabled bool `mapstructure:"video_bridge_enabled"`
+	// VideoStageRedisAddr points to a dedicated persistence-free Redis for chunked video staging.
+	// Empty value fails closed (never falls back to the main auth/concurrency Redis).
+	VideoStageRedisAddr     string `mapstructure:"video_stage_redis_addr"`
+	VideoStageRedisPassword string `mapstructure:"video_stage_redis_password"`
+	VideoStageRedisDB       int    `mapstructure:"video_stage_redis_db"`
+	// VideoStageMaxFileBytes caps a single staged MP4 upload (default 32 MiB).
+	VideoStageMaxFileBytes int64 `mapstructure:"video_stage_max_file_bytes"`
+	// VideoStageGlobalBudgetBytes caps total active staged video bytes across all tenants (default 512 MiB).
+	VideoStageGlobalBudgetBytes int64 `mapstructure:"video_stage_global_budget_bytes"`
+	// VideoStageTenantBudgetBytes caps total active staged video bytes per tenant (default 64 MiB).
+	VideoStageTenantBudgetBytes int64 `mapstructure:"video_stage_tenant_budget_bytes"`
+	// VideoStageTenantMaxFiles caps active staged video files per tenant (default 16).
+	VideoStageTenantMaxFiles int `mapstructure:"video_stage_tenant_max_files"`
+	// VideoStageTTLSeconds sets the TTL for staged video chunks and metadata (default 900s / 15m).
+	VideoStageTTLSeconds int `mapstructure:"video_stage_ttl_seconds"`
+	// VideoStageRateLimitPerWindow caps staged video uploads per tenant per TTL window (default 10).
+	VideoStageRateLimitPerWindow int `mapstructure:"video_stage_rate_limit_per_window"`
+	// VideoBridgeMode selects bridge execution mode ("auto" default; reserved for PR-3).
+	VideoBridgeMode string `mapstructure:"video_bridge_mode"`
+	// VideoBridgeFFmpegPath / VideoBridgeFFprobePath / VideoBridgeBwrapPath / VideoBridgeTempDir / VideoBridgeMaxConcurrency
+	// configure the sandboxed local FFmpeg executor (reserved for PR-3).
+	VideoBridgeFFmpegPath     string `mapstructure:"video_bridge_ffmpeg_path"`
+	VideoBridgeFFprobePath    string `mapstructure:"video_bridge_ffprobe_path"`
+	VideoBridgeBwrapPath      string `mapstructure:"video_bridge_bwrap_path"`
+	VideoBridgeTempDir        string `mapstructure:"video_bridge_temp_dir"`
+	VideoBridgeMaxConcurrency int    `mapstructure:"video_bridge_max_concurrency"`
+	// VideoBridgeDropAudioOnUnsupported automatically strips bridged input_audio
+	// and retries once with frames-only when upstream rejects audio input as
+	// unsupported (default true).
+	VideoBridgeDropAudioOnUnsupported bool `mapstructure:"video_bridge_drop_audio_on_unsupported"`
+	// VideoBridgeDisableAudio forces all video bridges (local FFmpeg single-pass,
+	// agentic FFmpeg, and client execution:"client") to omit input_audio and run
+	// in frames-only mode without affecting direct non-video audio requests (default false).
+	VideoBridgeDisableAudio bool `mapstructure:"video_bridge_disable_audio"`
 	// DeepSeekChatMaxBodySize limits chat-style DeepSeek requests
 	// (/v1/responses, /v1/chat/completions, /v1/messages); 0 disables the
 	// DeepSeek-specific cap so gateway.max_body_size applies instead.
@@ -2826,6 +2868,7 @@ func setDefaults() {
 	viper.SetDefault("security.url_allowlist.pricing_hosts", []string{
 		"models.dev",
 		"raw.githubusercontent.com",
+		"openrouter.ai",
 	})
 	viper.SetDefault("security.url_allowlist.crs_hosts", []string{})
 	viper.SetDefault("security.url_allowlist.allow_private_hosts", true)
@@ -3131,6 +3174,7 @@ func setDefaults() {
 	// Pricing - 默认从 models.dev 同步模型定价与上下文窗口数据（ETag 条件刷新），
 	// 显式配置旧 LiteLLM JSON + hash_url 时仍完整兼容。
 	viper.SetDefault("pricing.remote_url", DefaultPricingRemoteURL)
+	viper.SetDefault("pricing.openrouter_decisions_url", DefaultPricingOpenRouterDecisionsURL)
 	viper.SetDefault("pricing.hash_url", "")
 	viper.SetDefault("pricing.data_dir", "./data")
 	viper.SetDefault("pricing.fallback_file", DefaultPricingFallbackFile)
@@ -3361,6 +3405,24 @@ func setDefaults() {
 	viper.SetDefault("gateway.files_binding_ttl_seconds", 30*24*3600)
 	viper.SetDefault("gateway.files_max_per_user", 500)
 	viper.SetDefault("gateway.files_spool_budget_bytes", int64(1024*1024*1024))
+	viper.SetDefault("gateway.video_bridge_enabled", false)
+	viper.SetDefault("gateway.video_stage_redis_addr", "")
+	viper.SetDefault("gateway.video_stage_redis_password", "")
+	viper.SetDefault("gateway.video_stage_redis_db", 0)
+	viper.SetDefault("gateway.video_stage_max_file_bytes", int64(32<<20))
+	viper.SetDefault("gateway.video_stage_global_budget_bytes", int64(512<<20))
+	viper.SetDefault("gateway.video_stage_tenant_budget_bytes", int64(64<<20))
+	viper.SetDefault("gateway.video_stage_tenant_max_files", 16)
+	viper.SetDefault("gateway.video_stage_ttl_seconds", 900)
+	viper.SetDefault("gateway.video_stage_rate_limit_per_window", 10)
+	viper.SetDefault("gateway.video_bridge_mode", "auto")
+	viper.SetDefault("gateway.video_bridge_ffmpeg_path", "/usr/bin/ffmpeg")
+	viper.SetDefault("gateway.video_bridge_ffprobe_path", "/usr/bin/ffprobe")
+	viper.SetDefault("gateway.video_bridge_bwrap_path", "/usr/bin/bwrap")
+	viper.SetDefault("gateway.video_bridge_temp_dir", "/opt/sub2api/tmp-vbridge")
+	viper.SetDefault("gateway.video_bridge_max_concurrency", 2)
+	viper.SetDefault("gateway.video_bridge_drop_audio_on_unsupported", true)
+	viper.SetDefault("gateway.video_bridge_disable_audio", false)
 	viper.SetDefault("gateway.deepseek_chat_max_body_size", int64(128*1024*1024))
 	// Without explicit config or env, load() replaces this with a size derived
 	// from the memory limit (see autoRequestBodyMemoryBudget).
@@ -4383,6 +4445,44 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.FilesSpoolBudgetBytes < 0 {
 		return fmt.Errorf("gateway.files_spool_budget_bytes must be non-negative")
+	}
+	c.Gateway.VideoStageRedisAddr = strings.TrimSpace(c.Gateway.VideoStageRedisAddr)
+	if c.Gateway.VideoStageRedisDB < 0 || c.Gateway.VideoStageRedisDB > 15 {
+		return fmt.Errorf("gateway.video_stage_redis_db must be between 0 and 15")
+	}
+	if c.Gateway.VideoStageMaxFileBytes < 0 || c.Gateway.VideoStageMaxFileBytes > 256<<20 {
+		return fmt.Errorf("gateway.video_stage_max_file_bytes must be between 0 and 268435456")
+	}
+	if c.Gateway.VideoStageGlobalBudgetBytes < 0 {
+		return fmt.Errorf("gateway.video_stage_global_budget_bytes must be non-negative")
+	}
+	if c.Gateway.VideoStageTenantBudgetBytes < 0 {
+		return fmt.Errorf("gateway.video_stage_tenant_budget_bytes must be non-negative")
+	}
+	if c.Gateway.VideoStageTenantMaxFiles < 0 || c.Gateway.VideoStageTenantMaxFiles > 1000 {
+		return fmt.Errorf("gateway.video_stage_tenant_max_files must be between 0 and 1000")
+	}
+	if c.Gateway.VideoStageTTLSeconds < 0 || c.Gateway.VideoStageTTLSeconds > 86400 {
+		return fmt.Errorf("gateway.video_stage_ttl_seconds must be between 0 and 86400")
+	}
+	if c.Gateway.VideoStageRateLimitPerWindow < 0 || c.Gateway.VideoStageRateLimitPerWindow > 1000 {
+		return fmt.Errorf("gateway.video_stage_rate_limit_per_window must be between 0 and 1000")
+	}
+	c.Gateway.VideoBridgeMode = strings.ToLower(strings.TrimSpace(c.Gateway.VideoBridgeMode))
+	if c.Gateway.VideoBridgeMode == "" {
+		c.Gateway.VideoBridgeMode = "auto"
+	}
+	switch c.Gateway.VideoBridgeMode {
+	case "auto", "local", "local_ffmpeg", "agentic_ffmpeg", "upstream", "upstream_relay", "oauth_mcp", "disabled", "off":
+	default:
+		return fmt.Errorf("gateway.video_bridge_mode must be one of auto, local, local_ffmpeg, agentic_ffmpeg, upstream, upstream_relay, oauth_mcp, disabled, off")
+	}
+	c.Gateway.VideoBridgeFFmpegPath = strings.TrimSpace(c.Gateway.VideoBridgeFFmpegPath)
+	c.Gateway.VideoBridgeFFprobePath = strings.TrimSpace(c.Gateway.VideoBridgeFFprobePath)
+	c.Gateway.VideoBridgeBwrapPath = strings.TrimSpace(c.Gateway.VideoBridgeBwrapPath)
+	c.Gateway.VideoBridgeTempDir = strings.TrimSpace(c.Gateway.VideoBridgeTempDir)
+	if c.Gateway.VideoBridgeMaxConcurrency < 0 || c.Gateway.VideoBridgeMaxConcurrency > 64 {
+		return fmt.Errorf("gateway.video_bridge_max_concurrency must be between 0 and 64")
 	}
 	if c.Gateway.DeepSeekChatMaxBodySize < 0 {
 		return fmt.Errorf("gateway.deepseek_chat_max_body_size must be non-negative")

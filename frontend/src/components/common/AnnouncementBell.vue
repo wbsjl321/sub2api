@@ -5,11 +5,12 @@
       color="neutral"
       variant="ghost"
       square
+      class="max-md:min-h-11 max-md:min-w-11"
       :aria-label="t('announcements.title')"
       @click="() => openModal()"
     >
       <UChip color="error" :show="totalUnreadCount > 0" inset>
-        <UIcon name="i-lucide-bell" class="size-5 shrink-0" />
+        <UIcon name="i-kubai-bell" class="size-5 shrink-0" />
       </UChip>
     </UButton>
 
@@ -18,7 +19,7 @@
       v-model:open="isModalOpen"
       :title="t('announcements.title')"
       :description="activeUnreadCount > 0 ? `${activeUnreadCount} ${t('announcements.unread')}` : undefined"
-      :ui="{ header: 'pe-14 sm:pe-14', wrapper: 'min-w-0 flex-1' }"
+      :ui="{ content: 'max-w-[min(28rem,100vw)]', header: 'pe-14 sm:pe-14', wrapper: 'min-w-0 flex-1', body: 'pb-[max(1.5rem,env(safe-area-inset-bottom))]' }"
     >
       <template #actions>
         <UButton
@@ -26,7 +27,7 @@
           color="neutral"
           variant="subtle"
           size="sm"
-          icon="i-lucide-check-check"
+          icon="i-kubai-check-check"
           :label="t('announcements.markAllRead')"
           :disabled="activeTab === 'announcements' ? loading : groupWatchLoading"
           @click="() => markActiveAllRead()"
@@ -75,7 +76,7 @@
               v-else-if="listError"
               color="error"
               variant="subtle"
-              icon="i-lucide-triangle-alert"
+              icon="i-kubai-triangle-alert"
               :title="t('announcements.loadFailed')"
               data-test="announcements-error"
             >
@@ -84,7 +85,7 @@
                   color="neutral"
                   variant="subtle"
                   size="xs"
-                  icon="i-lucide-refresh-cw"
+                  icon="i-kubai-rotate-cw"
                   :label="t('common.tryAgain')"
                   @click="() => retryList()"
                 />
@@ -105,7 +106,7 @@
               >
                 <UChip color="error" :show="!item.read_at" inset>
                   <UAvatar
-                    :icon="item.read_at ? 'i-lucide-megaphone' : 'i-lucide-bell-ring'"
+                    :icon="item.read_at ? 'i-kubai-megaphone' : 'i-kubai-bell-ring'"
                     size="md"
                     :ui="{ root: item.read_at ? 'bg-elevated' : 'bg-primary/10', icon: item.read_at ? 'text-dimmed' : 'text-primary' }"
                   />
@@ -151,7 +152,7 @@
               v-else-if="groupWatchError"
               color="error"
               variant="subtle"
-              icon="i-lucide-triangle-alert"
+              icon="i-kubai-triangle-alert"
               :title="t('announcements.groupWatchLoadFailed')"
               data-test="group-watch-error"
             >
@@ -160,7 +161,7 @@
                   color="neutral"
                   variant="subtle"
                   size="xs"
-                  icon="i-lucide-refresh-cw"
+                  icon="i-kubai-rotate-cw"
                   :label="t('common.tryAgain')"
                   @click="() => retryGroupWatchList()"
                 />
@@ -201,7 +202,7 @@
                   color="neutral"
                   variant="subtle"
                   size="xs"
-                  icon="i-lucide-activity"
+                  icon="i-kubai-activity"
                   :label="t('announcements.goToChannelStatus')"
                   @click="() => goToChannelStatus()"
                 />
@@ -218,7 +219,7 @@
                   color="primary"
                   variant="soft"
                   size="sm"
-                  icon="i-lucide-activity"
+                  icon="i-kubai-activity"
                   :label="t('announcements.goToChannelStatus')"
                   @click="() => goToChannelStatus()"
                 />
@@ -233,13 +234,13 @@
     <UModal
       v-model:open="detailModalOpen"
       :title="selectedAnnouncement?.title"
-      :ui="{ content: 'sm:max-w-3xl', header: 'pe-14 sm:pe-14', wrapper: 'min-w-0 flex-1', body: 'max-h-[60dvh] overflow-y-auto', footer: 'justify-between gap-3' }"
+      :ui="{ content: 'max-w-[calc(100vw-2rem)] sm:max-w-3xl', header: 'pe-14 sm:pe-14', wrapper: 'min-w-0 flex-1', body: 'max-h-[60dvh] overflow-y-auto', footer: 'flex-wrap justify-between gap-3 max-sm:pb-[max(0.875rem,env(safe-area-inset-bottom))]' }"
       @after:leave="onDetailClosed"
     >
       <template #description>
         <span v-if="selectedAnnouncement" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
           <span class="inline-flex items-center gap-1.5">
-            <UIcon name="i-lucide-clock" class="size-4" />
+            <UIcon name="i-kubai-clock" class="size-4" />
             <time class="tabular-nums">{{ formatRelativeWithDateTime(selectedAnnouncement.created_at) }}</time>
           </span>
           <UBadge
@@ -262,7 +263,7 @@
           v-else-if="detailError"
           color="error"
           variant="subtle"
-          icon="i-lucide-triangle-alert"
+          icon="i-kubai-triangle-alert"
           :title="t('announcements.loadFailed')"
           data-test="announcement-detail-error"
         >
@@ -271,7 +272,7 @@
               color="neutral"
               variant="subtle"
               size="xs"
-              icon="i-lucide-refresh-cw"
+              icon="i-kubai-rotate-cw"
               :label="t('common.tryAgain')"
               @click="() => retryDetail()"
             />
@@ -294,7 +295,7 @@
           <UButton
             v-if="selectedAnnouncement && !selectedRead"
             color="primary"
-            icon="i-lucide-check"
+            icon="i-kubai-check"
             :label="t('announcements.markRead')"
             @click="() => markAsReadAndClose(selectedAnnouncement!.id)"
           />
@@ -476,13 +477,13 @@ function retryGroupWatchList() {
 function groupWatchEventIcon(eventType: GroupWatchEventType): string {
   switch (eventType) {
     case 'price_changed':
-      return 'i-lucide-trending-up'
+      return 'i-kubai-trending-up'
     case 'status_black':
-      return 'i-lucide-alert-octagon'
+      return 'i-kubai-octagon-alert'
     case 'status_green':
-      return 'i-lucide-check-circle-2'
+      return 'i-kubai-circle-check'
     default:
-      return 'i-lucide-bell-ring'
+      return 'i-kubai-bell-ring'
   }
 }
 

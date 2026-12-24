@@ -28,7 +28,7 @@
             color="neutral"
             variant="ghost"
             size="sm"
-            trailing-icon="i-lucide-chevron-down"
+            trailing-icon="i-kubai-chevron-down"
             :aria-expanded="advancedOpen"
             class="usage-filters-press"
             data-testid="usage-filters-advanced-toggle"
@@ -46,7 +46,7 @@
             />
             <template #trailing>
               <UIcon
-                name="i-lucide-chevron-down"
+                name="i-kubai-chevron-down"
                 :class="['size-4', ICON_TRANSITION, advancedOpen ? 'rotate-180' : '']"
               />
             </template>
@@ -54,12 +54,16 @@
         </div>
       </div>
 
-      <!-- 常用筛选：时间范围 / 用户 / API 密钥 / 模型（默认桌面 4 列、平板 2 列、手机 1 列；compact 模式用于弹窗 2 列） -->
+      <!-- 常用筛选：时间范围（可隐藏防重复） / 用户 / API 密钥 / 模型（默认桌面 4 列、平板 2 列、手机 1 列；compact 模式用于弹窗 2 列） -->
       <div
-        :class="['mt-3 grid items-end gap-x-4 gap-y-3 sm:grid-cols-2', compact ? '' : 'xl:grid-cols-4']"
+        :class="[
+          'mt-3 grid items-end gap-x-4 gap-y-3 sm:grid-cols-2',
+          compact ? '' : (showDateRange ? 'xl:grid-cols-4' : 'xl:grid-cols-3')
+        ]"
         data-testid="usage-filters-common"
       >
         <UFormField
+          v-if="showDateRange"
           v-bind="{ 'data-testid': 'usage-filters-field', 'data-field': 'date' }"
           :label="t('admin.dashboard.timeRange')"
           :class="['min-w-0', compact ? 'sm:col-span-2' : '']"
@@ -67,7 +71,7 @@
           <DateRangePicker
             ref="dateRangeRef"
             class="w-full min-w-0"
-            trigger-class="h-10 rounded-xl focus:outline-none focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-primary/20 focus-visible:ring-primary"
+            trigger-class="h-10 rounded-xl max-sm:min-h-11 focus:outline-none focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-primary/20 focus-visible:ring-primary"
             include-time
             :start-date="startDate"
             :end-date="endDate"
@@ -117,7 +121,7 @@
               data-1p-ignore="true"
               data-bwignore="true"
               data-form-type="other"
-              icon="i-lucide-user"
+              icon="i-kubai-user"
               :loading="userSearching"
               :placeholder="t('admin.usage.searchUserPlaceholder')"
               :ui="searchInputUi(Boolean(filters.user_id || userKeyword))"
@@ -137,7 +141,7 @@
                   @mousedown.prevent
                   @click="clearUser"
                 >
-                  <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+                  <UIcon name="i-kubai-x" class="size-3.5" aria-hidden="true" />
                 </button>
               </template>
             </UInput>
@@ -170,7 +174,7 @@
                 >#{{ u.id }}</span>
                 <UIcon
                   v-if="filters.user_id === u.id"
-                  name="i-lucide-check"
+                  name="i-kubai-check"
                   class="size-3.5 shrink-0 text-primary"
                   aria-hidden="true"
                 />
@@ -200,7 +204,7 @@
               data-1p-ignore="true"
               data-bwignore="true"
               data-form-type="other"
-              icon="i-lucide-key-round"
+              icon="i-kubai-key-round"
               :loading="apiKeySearching"
               :placeholder="t('admin.usage.searchApiKeyPlaceholder')"
               :ui="searchInputUi(Boolean(filters.api_key_id || apiKeyKeyword))"
@@ -220,7 +224,7 @@
                   @mousedown.prevent
                   @click="onClearApiKey"
                 >
-                  <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+                  <UIcon name="i-kubai-x" class="size-3.5" aria-hidden="true" />
                 </button>
               </template>
             </UInput>
@@ -246,7 +250,7 @@
                 >#{{ k.id }}</span>
                 <UIcon
                   v-if="filters.api_key_id === k.id"
-                  name="i-lucide-check"
+                  name="i-kubai-check"
                   class="size-3.5 shrink-0 text-primary"
                   aria-hidden="true"
                 />
@@ -297,7 +301,7 @@
                 data-1p-ignore="true"
                 data-bwignore="true"
                 data-form-type="other"
-                icon="i-lucide-hash"
+                icon="i-kubai-hash"
                 :ui="searchInputUi(Boolean(filters.request_id))"
                 class="w-full"
                 :placeholder="t('admin.usage.filters.requestIdPlaceholder')"
@@ -311,9 +315,9 @@
                     :title="t('common.clear')"
                     data-testid="usage-filter-clear-request-id"
                     @mousedown.prevent
-                    @click="filters.request_id = ''"
+                    @click="clearRequestId"
                   >
-                    <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+                    <UIcon name="i-kubai-x" class="size-3.5" aria-hidden="true" />
                   </button>
                 </template>
               </UInput>
@@ -411,7 +415,7 @@
                 data-1p-ignore="true"
                 data-bwignore="true"
                 data-form-type="other"
-                icon="i-lucide-server"
+                icon="i-kubai-server"
                 :loading="accountSearching"
                 :placeholder="t('admin.usage.searchAccountPlaceholder')"
                 :ui="searchInputUi(Boolean(filters.account_id || accountKeyword))"
@@ -431,7 +435,7 @@
                     @mousedown.prevent
                     @click="clearAccount"
                   >
-                    <UIcon name="i-lucide-x" class="size-3.5" aria-hidden="true" />
+                    <UIcon name="i-kubai-x" class="size-3.5" aria-hidden="true" />
                   </button>
                 </template>
               </UInput>
@@ -457,7 +461,7 @@
                   >#{{ a.id }}</span>
                   <UIcon
                     v-if="filters.account_id === a.id"
-                    name="i-lucide-check"
+                    name="i-kubai-check"
                     class="size-3.5 shrink-0 text-primary"
                     aria-hidden="true"
                   />
@@ -489,7 +493,7 @@
         data-testid="usage-filters-actions"
       >
         <UButton
-          icon="i-lucide-search"
+          icon="i-kubai-search"
           :label="t('admin.usage.filters.search')"
           data-testid="usage-filters-search"
           @click="emitQuery"
@@ -497,7 +501,7 @@
         <UButton
           color="neutral"
           variant="outline"
-          icon="i-lucide-rotate-ccw"
+          icon="i-kubai-rotate-ccw"
           :label="t('common.reset')"
           data-testid="usage-filters-reset"
           @click="$emit('reset')"
@@ -505,7 +509,7 @@
         <UButton
           color="neutral"
           variant="outline"
-          icon="i-lucide-refresh-cw"
+          icon="i-kubai-rotate-cw"
           :label="t('common.refresh')"
           data-testid="usage-filters-refresh"
           @click="$emit('refresh')"
@@ -516,7 +520,7 @@
           <UButton
             color="neutral"
             variant="outline"
-            icon="i-lucide-ellipsis"
+            icon="i-kubai-more-horizontal"
             :label="t('common.more')"
           />
         </UDropdownMenu>
@@ -526,7 +530,7 @@
           <UButton
             color="error"
             variant="subtle"
-            icon="i-lucide-trash-2"
+            icon="i-kubai-trash"
             :label="t('admin.usage.cleanup.button')"
             data-testid="usage-filters-cleanup"
             @click="confirmCleanupOpen = true"
@@ -535,34 +539,34 @@
       </div>
     </UCard>
 
-    <!-- 清理二次确认：确认后才打开原有的清理对话框，行为与改前一致 -->
-    <UModal
-      v-model:open="confirmCleanupOpen"
+    <!-- 清理二次确认：确认后才打开原有的清理对话框，统一使用 BaseDialog -->
+    <BaseDialog
+      :show="confirmCleanupOpen"
       :title="t('admin.usage.cleanup.confirmTitle')"
       :description="t('admin.usage.cleanup.warning')"
-      :ui="{ footer: 'justify-end gap-2' }"
-      data-testid="usage-filters-cleanup-confirm"
+      width="narrow"
+      @close="confirmCleanupOpen = false"
     >
-      <template #body>
-        <p class="text-sm text-muted">{{ t('admin.usage.cleanup.confirmMessage') }}</p>
-      </template>
+      <p class="text-sm text-muted" data-testid="usage-filters-cleanup-confirm">{{ t('admin.usage.cleanup.confirmMessage') }}</p>
       <template #footer>
-        <UButton
-          color="neutral"
-          variant="outline"
-          :label="t('common.cancel')"
-          data-testid="usage-filters-cleanup-cancel"
-          @click="confirmCleanupOpen = false"
-        />
-        <UButton
-          color="error"
-          icon="i-lucide-trash-2"
-          :label="t('admin.usage.cleanup.confirmSubmit')"
-          data-testid="usage-filters-cleanup-confirm-button"
-          @click="onConfirmCleanup"
-        />
+        <div class="flex justify-end gap-2">
+          <UButton
+            color="neutral"
+            variant="outline"
+            :label="t('common.cancel')"
+            data-testid="usage-filters-cleanup-cancel"
+            @click="confirmCleanupOpen = false"
+          />
+          <UButton
+            color="error"
+            icon="i-kubai-trash"
+            :label="t('admin.usage.cleanup.confirmSubmit')"
+            data-testid="usage-filters-cleanup-confirm-button"
+            @click="onConfirmCleanup"
+          />
+        </div>
       </template>
-    </UModal>
+    </BaseDialog>
   </div>
 </template>
 
@@ -572,6 +576,7 @@ import { useI18n } from 'vue-i18n'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { adminAPI } from '@/api/admin'
 import { fetchPaginatedItems } from '@/utils/paginatedItems'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { COMMON_ERROR_STATUS_CODES, formatErrorStatusLabel } from '@/utils/errorBadges'
@@ -626,6 +631,7 @@ interface Props {
   loadGroupsFn?: () => Promise<SimpleGroupItem[]>
   searchAccountsFn?: (keyword: string) => Promise<SimpleAccount[]>
   /** 区块显隐开关（默认保持管理后台完整能力） */
+  showDateRange?: boolean
   showCleanup?: boolean
   showAccountFilter?: boolean
   showUpstreamAuditFilter?: boolean
@@ -642,6 +648,7 @@ const props = withDefaults(defineProps<Props>(), {
   compact: false,
   observer: false,
   columnMenuItems: () => [],
+  showDateRange: true,
   showCleanup: true,
   showAccountFilter: true,
   showUpstreamAuditFilter: true,
@@ -825,14 +832,14 @@ const moreMenuItems = computed<DropdownMenuItem[][]>(() => {
     if (props.showExcelExport) {
       exportItems.push({
         label: t('usage.exportExcel'),
-        icon: 'i-lucide-file-spreadsheet',
+        icon: 'i-kubai-file-spreadsheet',
         disabled: props.exporting,
         onSelect: () => emit('export')
       })
     }
     exportItems.push({
       label: t('usage.exportCsv'),
-      icon: 'i-lucide-file-down',
+      icon: 'i-kubai-file-down',
       disabled: props.exporting,
       onSelect: () => emit('export-csv')
     })
@@ -859,58 +866,58 @@ const modelOptions = computed<SelectOption[]>(() => [
   ...(props.modelOptions ?? []).map((m) => ({ value: m, label: m })),
 ])
 const groupOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allGroups'), icon: 'i-lucide-layers' }
+  { value: null, label: t('admin.usage.allGroups'), icon: 'i-kubai-layers' }
 ])
 
 const requestTypeOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allTypes'), icon: 'i-lucide-layers' },
-  { value: 'ws_v2', label: t('usage.ws'), icon: 'i-lucide-cable' },
-  { value: 'live', label: t('usage.live'), icon: 'i-lucide-radio' },
-  { value: 'stream', label: t('usage.stream'), icon: 'i-lucide-waves' },
-  { value: 'sync', label: t('usage.sync'), icon: 'i-lucide-arrow-left-right' },
-  { value: 'cyber', label: t('usage.cyber'), icon: 'i-lucide-shield-ban', iconClass: 'text-error' },
-  { value: 'claude_refusal', label: t('usage.claudeRefusal'), icon: 'i-lucide-shield-alert', iconClass: 'text-amber-500' },
-  { value: 'upstream_zero_output', label: t('usage.upstreamZeroOutput'), icon: 'i-lucide-alert-triangle', iconClass: 'text-orange-500' }
+  { value: null, label: t('admin.usage.allTypes'), icon: 'i-kubai-layers' },
+  { value: 'ws_v2', label: t('usage.ws'), icon: 'i-kubai-cable' },
+  { value: 'live', label: t('usage.live'), icon: 'i-kubai-radio' },
+  { value: 'stream', label: t('usage.stream'), icon: 'i-kubai-waves' },
+  { value: 'sync', label: t('usage.sync'), icon: 'i-kubai-arrow-left-right' },
+  { value: 'cyber', label: t('usage.cyber'), icon: 'i-kubai-shield-ban', iconClass: 'text-error' },
+  { value: 'claude_refusal', label: t('usage.claudeRefusal'), icon: 'i-kubai-shield-alert', iconClass: 'text-amber-500' },
+  { value: 'upstream_zero_output', label: t('usage.upstreamZeroOutput'), icon: 'i-kubai-triangle-alert', iconClass: 'text-orange-500' }
 ])
 
 const compactionOptions = ref<SelectOption[]>([
-  { value: null, label: t('usage.allCompactionTypes'), icon: 'i-lucide-layers' },
-  { value: true, label: t('usage.compactionOnly'), icon: 'i-lucide-minimize-2' }
+  { value: null, label: t('usage.allCompactionTypes'), icon: 'i-kubai-layers' },
+  { value: true, label: t('usage.compactionOnly'), icon: 'i-kubai-minimize' }
 ])
 
 const billingTypeOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allBillingTypes'), icon: 'i-lucide-layers' },
-  { value: 0, label: t('admin.usage.billingTypeBalance'), icon: 'i-lucide-wallet' },
-  { value: 1, label: t('admin.usage.billingTypeSubscription'), icon: 'i-lucide-credit-card' }
+  { value: null, label: t('admin.usage.allBillingTypes'), icon: 'i-kubai-layers' },
+  { value: 0, label: t('admin.usage.billingTypeBalance'), icon: 'i-kubai-wallet' },
+  { value: 1, label: t('admin.usage.billingTypeSubscription'), icon: 'i-kubai-credit-card' }
 ])
 
 // 错误类型对应后端 phase 参数（与错误表「类型」徽章同语义）
 const errorPhaseOptions = computed<SelectOption[]>(() => [
-  { value: null, label: t('admin.usage.allTypes'), icon: 'i-lucide-layers' },
-  { value: 'upstream', label: t('admin.ops.errorLog.typeUpstream'), icon: 'i-lucide-cloud-off' },
-  { value: 'account_auth', label: t('admin.ops.errorLog.typeAccountAuth'), icon: 'i-lucide-key-round' },
-  { value: 'request', label: t('admin.ops.errorLog.typeRequest'), icon: 'i-lucide-file-warning' },
-  { value: 'auth', label: t('admin.ops.errorLog.typeAuth'), icon: 'i-lucide-lock' },
-  { value: 'routing', label: t('admin.ops.errorLog.typeRouting'), icon: 'i-lucide-git-branch' },
-  { value: 'internal', label: t('admin.ops.errorLog.typeInternal'), icon: 'i-lucide-server-crash', iconClass: 'text-error' },
+  { value: null, label: t('admin.usage.allTypes'), icon: 'i-kubai-layers' },
+  { value: 'upstream', label: t('admin.ops.errorLog.typeUpstream'), icon: 'i-kubai-cloud-off' },
+  { value: 'account_auth', label: t('admin.ops.errorLog.typeAccountAuth'), icon: 'i-kubai-key-round' },
+  { value: 'request', label: t('admin.ops.errorLog.typeRequest'), icon: 'i-kubai-file-warning' },
+  { value: 'auth', label: t('admin.ops.errorLog.typeAuth'), icon: 'i-kubai-lock' },
+  { value: 'routing', label: t('admin.ops.errorLog.typeRouting'), icon: 'i-kubai-git-branch' },
+  { value: 'internal', label: t('admin.ops.errorLog.typeInternal'), icon: 'i-kubai-server-crash', iconClass: 'text-error' },
 ])
 
 // 分类码同用户端 /usage 错误筛选；"other" 无法反查为过滤条件，刻意不列
 const errorCategoryIcons: Record<string, { icon: string; iconClass?: string }> = {
-  auth: { icon: 'i-lucide-lock' },
-  rate_limit: { icon: 'i-lucide-gauge', iconClass: 'text-amber-500' },
-  quota: { icon: 'i-lucide-wallet' },
-  invalid_request: { icon: 'i-lucide-file-warning' },
-  model_not_found: { icon: 'i-lucide-search-x' },
-  service_unavailable: { icon: 'i-lucide-server-off', iconClass: 'text-amber-500' },
-  upstream: { icon: 'i-lucide-cloud-off' },
-  internal: { icon: 'i-lucide-bug', iconClass: 'text-error' },
-  cyber: { icon: 'i-lucide-shield-ban', iconClass: 'text-error' },
+  auth: { icon: 'i-kubai-lock' },
+  rate_limit: { icon: 'i-kubai-gauge', iconClass: 'text-amber-500' },
+  quota: { icon: 'i-kubai-wallet' },
+  invalid_request: { icon: 'i-kubai-file-warning' },
+  model_not_found: { icon: 'i-kubai-search-x' },
+  service_unavailable: { icon: 'i-kubai-cloud-off', iconClass: 'text-amber-500' },
+  upstream: { icon: 'i-kubai-cloud-off' },
+  internal: { icon: 'i-kubai-bug', iconClass: 'text-error' },
+  cyber: { icon: 'i-kubai-shield-ban', iconClass: 'text-error' },
 }
 const errorCategoryCodes = ['auth', 'rate_limit', 'quota', 'invalid_request', 'model_not_found', 'service_unavailable', 'upstream', 'internal', 'cyber']
 
 const errorCategoryOptions = computed<SelectOption[]>(() => [
-  { value: null, label: t('usage.errors.allCategories'), icon: 'i-lucide-layers' },
+  { value: null, label: t('usage.errors.allCategories'), icon: 'i-kubai-layers' },
   ...errorCategoryCodes.map((c) => ({ value: c, label: t('usage.errors.categories.' + c), ...errorCategoryIcons[c] })),
 ])
 
@@ -920,17 +927,17 @@ const statusCodeOptions = computed<SelectOption[]>(() => [
 ])
 
 const billingModeOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allBillingModes'), icon: 'i-lucide-layers' },
-  { value: 'token', label: t('admin.usage.billingModeToken'), icon: 'i-lucide-coins' },
-  { value: 'per_request', label: t('admin.usage.billingModePerRequest'), icon: 'i-lucide-hash' },
-  { value: 'image', label: t('admin.usage.billingModeImage'), icon: 'i-lucide-image' },
-  { value: 'video', label: t('admin.usage.billingModeVideo'), icon: 'i-lucide-video' }
+  { value: null, label: t('admin.usage.allBillingModes'), icon: 'i-kubai-layers' },
+  { value: 'token', label: t('admin.usage.billingModeToken'), icon: 'i-kubai-coins' },
+  { value: 'per_request', label: t('admin.usage.billingModePerRequest'), icon: 'i-kubai-hash' },
+  { value: 'image', label: t('admin.usage.billingModeImage'), icon: 'i-kubai-image' },
+  { value: 'video', label: t('admin.usage.billingModeVideo'), icon: 'i-kubai-video' }
 ])
 
 const upstreamModelMismatchOptions = ref<SelectOption[]>([
-  { value: null, label: t('admin.usage.allUpstreamModelAudit'), icon: 'i-lucide-layers' },
-  { value: true, label: t('admin.usage.upstreamModelMismatchOnly'), icon: 'i-lucide-triangle-alert', iconClass: 'text-amber-500' },
-  { value: false, label: t('admin.usage.upstreamModelMatchedOnly'), icon: 'i-lucide-circle-check', iconClass: 'text-emerald-500' }
+  { value: null, label: t('admin.usage.allUpstreamModelAudit'), icon: 'i-kubai-layers' },
+  { value: true, label: t('admin.usage.upstreamModelMismatchOnly'), icon: 'i-kubai-triangle-alert', iconClass: 'text-amber-500' },
+  { value: false, label: t('admin.usage.upstreamModelMatchedOnly'), icon: 'i-kubai-circle-check', iconClass: 'text-emerald-500' }
 ])
 
 const clearPendingUserSearch = () => {
@@ -1280,6 +1287,11 @@ const setAdvancedOpen = (open: boolean) => {
   advancedOpen.value = open
 }
 
+const clearRequestId = () => {
+  filters.value.request_id = ''
+  emitQuery()
+}
+
 const getUserSearchRevision = () => userSearchSequence
 const getAccountSearchRevision = () => accountSearchSequence
 
@@ -1344,7 +1356,7 @@ defineExpose({
 
 @media (prefers-reduced-motion: reduce) {
   .usage-adv-enter-active {
-    transition: opacity 120ms linear;
+    transition: opacity 120ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   }
   .usage-adv-enter-from {
     transform: none;

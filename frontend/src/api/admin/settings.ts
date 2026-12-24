@@ -446,6 +446,7 @@ export interface SystemSettings {
   affiliate_rebate_per_invitee_cap: number;
   affiliate_admin_recharge_enabled: boolean;
   affiliate_withdrawal_enabled?: boolean;
+  affiliate_withdrawal_auto_approve?: boolean;
   affiliate_min_withdrawal_amount?: number;
   default_concurrency: number;
   default_user_rpm_limit: number;
@@ -729,6 +730,8 @@ export interface SystemSettings {
   invoice_cny_to_balance_rate?: number;
   invoice_default_item?: string;
   invoice_min_amount_cny?: number;
+  invoice_auto_approve_enabled?: boolean;
+  invoice_auto_approve_max_amount_cny?: number;
   invoice_webhook_url?: string;
   invoice_webhook_secret_configured?: boolean;
   payment_visible_method_alipay_source?: string;
@@ -846,6 +849,7 @@ export interface UpdateSettingsRequest {
   affiliate_rebate_per_invitee_cap?: number;
   affiliate_admin_recharge_enabled?: boolean;
   affiliate_withdrawal_enabled?: boolean;
+  affiliate_withdrawal_auto_approve?: boolean;
   affiliate_min_withdrawal_amount?: number;
   default_concurrency?: number;
   default_user_rpm_limit?: number;
@@ -1105,6 +1109,8 @@ export interface UpdateSettingsRequest {
   invoice_cny_to_balance_rate?: number;
   invoice_default_item?: string;
   invoice_min_amount_cny?: number;
+  invoice_auto_approve_enabled?: boolean;
+  invoice_auto_approve_max_amount_cny?: number;
   invoice_webhook_secret?: string;
   payment_visible_method_alipay_source?: string;
   payment_visible_method_wxpay_source?: string;

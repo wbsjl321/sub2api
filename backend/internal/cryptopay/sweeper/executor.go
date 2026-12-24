@@ -216,6 +216,10 @@ type SweepEntry struct {
 	// job stopped and what kind of problem it was. Empty for a job that did not fail.
 	Step     string `json:"step,omitempty"`
 	Category string `json:"category,omitempty"`
+	// UnsignedDeferred marks an unsigned Mode 3 job cleanly released by preflight
+	// anti-gas-burn checks (profitability / estimateGas) so sibling tokens on the
+	// same deposit address are not blocked in the same run.
+	UnsignedDeferred bool `json:"-"`
 }
 
 // Add counts one outcome the way Run does. The manual drain uses it to rebuild
@@ -499,7 +503,7 @@ func (e *Executor) Run(ctx context.Context, dryRun bool) (summary *Summary, err 
 			"amount", out.Amount, "status", out.Status,
 			"gas_tx", out.GasTxHash, "sweep_tx", out.SweepTxHash,
 			"error", out.Error)
-		if !dryRun && out.Status != "swept" {
+		if !dryRun && out.Status != "swept" && !out.UnsignedDeferred {
 			blocked[key] = true
 		}
 		summary.add(out)
@@ -707,7 +711,7 @@ func (e *Executor) runConcurrent(ctx context.Context, summary *Summary, jobs []*
 								"amount", out.Amount, "status", out.Status,
 								"gas_tx", out.GasTxHash, "sweep_tx", out.SweepTxHash,
 								"error", out.Error)
-							if out.Status != "swept" {
+							if out.Status != "swept" && !out.UnsignedDeferred {
 								addrBlocked = true
 							}
 							adv := !hasStorageFailure(sweepErr) && (out.Status == "swept" || out.GasTxHash != "" || out.SweepTxHash != "")
@@ -826,11 +830,11 @@ func (e *Executor) sweepOne(ctx context.Context, entry PlanEntry, dryRun bool) (
 	}
 	dest := e.destinationForChain(entry.Chain)
 	if isForwarder {
-		if e.forwarder == nil || e.forwarder.Treasury == (common.Address{}) ||
-			strings.EqualFold(e.forwarder.Treasury.Hex(), entry.Address) {
+		if fwdMeta == nil || fwdMeta.Treasury == (common.Address{}) ||
+			strings.EqualFold(fwdMeta.Treasury.Hex(), entry.Address) {
 			return refuse(StepValidate, fmt.Errorf("sweep refused: invalid forwarder treasury address"))
 		}
-		dest = e.forwarder.Treasury.Hex()
+		dest = fwdMeta.Treasury.Hex()
 		entry.AddressKind = "create2_forwarder"
 	} else if isSolanaChain(entry.Chain) {
 		dest = strings.TrimSpace(e.config.HotWalletSolana)
@@ -1126,8 +1130,8 @@ func (e *Executor) resume(ctx context.Context, job *sweepJob) (SweepEntry, error
 		var fwdErr error
 		if !isForwarder {
 			meta, isForwarder, fwdErr = e.resolveForwarderMeta(ctx, job.Chain, job.DerivationIndex, job.Address, true, job.AddressKind)
-		} else if e.forwarder == nil || !e.forwarder.Enabled || e.forwarder.Signer == nil {
-			fwdErr = verifyForwarderMetaForChain(e.forwarder, job.Chain, job.DerivationIndex, job.Address, true, meta)
+		} else if e.forwarder == nil || !e.forwarder.Enabled || e.forwarder.Signer == nil || meta.Treasury == (common.Address{}) {
+			_, fwdErr = verifyForwarderMetaForChain(e.forwarder, job.Chain, job.DerivationIndex, job.Address, true, meta)
 		}
 		if fwdErr != nil {
 			return e.jobError(ctx, job, atStep(StepValidate, fwdErr))

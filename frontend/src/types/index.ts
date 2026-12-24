@@ -1658,6 +1658,31 @@ export interface UpstreamBillingProbeSettings {
   balance_interval_minutes?: number
 }
 
+export interface UpstreamBillingProbeApplyDefaultsResponse {
+  affected: number
+  settings?: UpstreamBillingProbeSettings | null
+}
+
+export interface APIKeyAccountCreateDefaults {
+  pool_mode_enabled: boolean
+  pool_mode_retry_count: number
+  upstream_billing_probe_enabled: boolean
+  upstream_billing_rate_sync_enabled: boolean
+  upstream_balance_alert_enabled: boolean
+  upstream_balance_alert_threshold: number
+  upstream_balance_alert_cooldown_minutes: number
+  upstream_balance_alert_notify_email: boolean
+  upstream_balance_alert_notify_bark: boolean
+  upstream_balance_auto_pause_enabled: boolean
+  upstream_balance_auto_pause_threshold?: number | null
+  upstream_balance_auto_pause_confirm_count: number
+  upstream_balance_auto_resume_enabled: boolean
+  upstream_rate_guard_enabled: boolean
+  upstream_rate_guard_mode: UpstreamRateGuardMode
+  upstream_rate_guard_max_rate_multiplier?: number | null
+  upstream_rate_guard_auto_resume: boolean
+}
+
 export interface UpstreamBillingProbeResult {
   account_id: number
   snapshot?: UpstreamBillingProbeSnapshot
@@ -1797,12 +1822,19 @@ export interface UpstreamBalancePause {
 
 export interface ModelWhitelistAutoSyncSettings {
   enabled: boolean
+  default_enabled?: boolean
   default_interval_hours: number
+}
+
+export interface ModelWhitelistAutoSyncApplyDefaultsResponse {
+  affected: number
+  settings?: ModelWhitelistAutoSyncSettings | null
 }
 
 export interface ModelWhitelistAutoSyncConfig {
   enabled: boolean
   interval_hours: number
+  use_global_default_interval?: boolean
   mode: 'whitelist'
 }
 
@@ -2233,6 +2265,7 @@ export interface CodexUsageSnapshot {
 
 export type OpenAICompactMode = 'auto' | 'force_on' | 'force_off'
 export type OpenAIMultimodalMode = 'auto' | 'force_on' | 'force_off'
+export type OpenAIVideoReadBridgeMode = 'auto' | 'force_on' | 'force_off'
 export type OpenAIResponsesMode = 'auto' | 'force_responses' | 'force_chat_completions'
 export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance'
 
@@ -3289,6 +3322,8 @@ export interface TotpLogin2FARequest {
 
 // ==================== Scheduled Test Types ====================
 
+export type ProbeReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 export interface TextProbe {
   id?: string
   prompt: string
@@ -3297,6 +3332,7 @@ export interface TextProbe {
   match: 'equals' | 'contains' | 'regex' | 'not_contains'
   case_sensitive?: boolean
   max_output_tokens?: number
+  reasoning_effort?: ProbeReasoningEffort | ''
   weight?: number
   critical?: boolean
 }

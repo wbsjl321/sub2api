@@ -178,6 +178,29 @@ const (
 	// supports both /v1/files and native /v1/responses (used for video uploads and
 	// server-side video_read execution:"server").
 	OpenAIEndpointCapabilityFilesResponses OpenAIEndpointCapability = "files_responses"
+	// OpenAIEndpointCapabilityCodexVideoRead requires either a direct OpenAI OAuth
+	// credential with chatgpt_account_id (excluding PAT, Agent Identity, passthrough,
+	// and shadow accounts) or an OpenAI API-key account that explicitly opted into
+	// codex_video_read_bridge (true / force_on) and supports /v1/responses.
+	OpenAIEndpointCapabilityCodexVideoRead OpenAIEndpointCapability = "codex_video_read"
+)
+
+const (
+	// CodexVideoReadBridgeExtraKey is the canonical account.extra key for per-account
+	// OpenAI server-side video_read bridge overrides ("auto" / "force_on" / "force_off"
+	// or legacy boolean true / false).
+	CodexVideoReadBridgeExtraKey = "codex_video_read_bridge"
+	// CodexVideoReadBridgeLegacyExtraKey is the legacy boolean alias for
+	// CodexVideoReadBridgeExtraKey.
+	CodexVideoReadBridgeLegacyExtraKey = "codex_video_read_bridge_enabled"
+	// OpenAIVideoReadBridgeModeExtraKey selects per-account video_read execution mode:
+	// "auto" (default), "local_ffmpeg", "upstream_relay", or "oauth_mcp".
+	OpenAIVideoReadBridgeModeExtraKey = "video_read_bridge_mode"
+
+	OpenAIVideoReadBridgeModeAuto          = "auto"
+	OpenAIVideoReadBridgeModeLocalFFmpeg   = "local_ffmpeg"
+	OpenAIVideoReadBridgeModeUpstreamRelay = "upstream_relay"
+	OpenAIVideoReadBridgeModeOAuthMCP      = "oauth_mcp"
 )
 
 const openAIEndpointCapabilitiesCredentialKey = "openai_capabilities"
@@ -1459,6 +1482,57 @@ func ValidateAccountCircuitBreakerExtra(extra map[string]any) error {
 	return nil
 }
 
+// CountTokensRateLimitFallbackExtraKey is the accounts.extra key controlling
+// per-account fallback behavior for Anthropic /v1/messages/count_tokens when
+// upstream enforces strict rate limits (HTTP 429) or when local-only estimation
+// is desired.
+const (
+	CountTokensRateLimitFallbackExtraKey      = "count_tokens_rate_limit_fallback"
+	CountTokensRateLimitFallbackOff           = "off"
+	CountTokensRateLimitFallbackLocalEstimate = "local_estimate"
+	CountTokensRateLimitFallbackReturn404     = "return_404"
+	CountTokensRateLimitFallbackLocalOnly     = "local_only"
+)
+
+// ValidateCountTokensRateLimitFallbackExtra validates and canonicalizes
+// optional extra["count_tokens_rate_limit_fallback"].
+func ValidateCountTokensRateLimitFallbackExtra(extra map[string]any) error {
+	if extra == nil {
+		return nil
+	}
+	raw, exists := extra[CountTokensRateLimitFallbackExtraKey]
+	if !exists {
+		return nil
+	}
+	if raw == nil {
+		extra[CountTokensRateLimitFallbackExtraKey] = CountTokensRateLimitFallbackOff
+		return nil
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return infraerrors.BadRequest(
+			"INVALID_COUNT_TOKENS_RATE_LIMIT_FALLBACK",
+			"count_tokens_rate_limit_fallback must be one of: off, local_estimate, return_404, local_only",
+		)
+	}
+	normalized := strings.TrimSpace(strings.ToLower(str))
+	switch normalized {
+	case "", CountTokensRateLimitFallbackOff:
+		extra[CountTokensRateLimitFallbackExtraKey] = CountTokensRateLimitFallbackOff
+		return nil
+	case CountTokensRateLimitFallbackLocalEstimate,
+		CountTokensRateLimitFallbackReturn404,
+		CountTokensRateLimitFallbackLocalOnly:
+		extra[CountTokensRateLimitFallbackExtraKey] = normalized
+		return nil
+	default:
+		return infraerrors.BadRequest(
+			"INVALID_COUNT_TOKENS_RATE_LIMIT_FALLBACK",
+			"count_tokens_rate_limit_fallback must be one of: off, local_estimate, return_404, local_only",
+		)
+	}
+}
+
 // IsRelayAPIKeyAccount reports whether this account is an API key that points at
 // a relay or aggregator (a custom base_url) rather than the vendor's own API.
 //
@@ -2378,6 +2452,40 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 		if a.Platform != PlatformOpenAI || a.Type != AccountTypeAPIKey || a.IsCopilotSDKEnabled() || !openai_compat.ShouldUseResponsesAPI(a.Extra) {
 			return false
 		}
+	case OpenAIEndpointCapabilityCodexVideoRead:
+		if a.Platform != PlatformOpenAI || a.IsShadow() {
+			return false
+		}
+		if override := a.CodexVideoReadBridgeOverride(); override != nil && !*override {
+			return false
+		}
+		mode := a.OpenAIVideoReadBridgeMode()
+		if mode == OpenAIVideoReadBridgeModeLocalFFmpeg {
+			return false
+		}
+		switch a.Type {
+		case AccountTypeOAuth:
+			if mode == OpenAIVideoReadBridgeModeUpstreamRelay {
+				return false
+			}
+			if a.IsOpenAIPersonalAccessToken() ||
+				a.IsOpenAIAgentIdentity() ||
+				a.IsOpenAIPassthroughEnabled() ||
+				strings.TrimSpace(a.GetChatGPTAccountID()) == "" {
+				return false
+			}
+		case AccountTypeAPIKey:
+			if mode == OpenAIVideoReadBridgeModeOAuthMCP {
+				return false
+			}
+			override := a.CodexVideoReadBridgeOverride()
+			if override == nil || !*override || a.IsCopilotSDKEnabled() || !openai_compat.ShouldUseResponsesAPI(a.Extra) {
+				return false
+			}
+		default:
+			return false
+		}
+		capability = OpenAIEndpointCapabilityChatCompletions
 	default:
 		return false
 	}
@@ -2838,6 +2946,29 @@ func (a *Account) IsAnthropicAPIKeyPassthroughEnabled() bool {
 	}
 	enabled, ok := a.Extra["anthropic_passthrough"].(bool)
 	return ok && enabled
+}
+
+// GetCountTokensRateLimitFallbackMode 返回 Anthropic API Key 账号在
+// /v1/messages/count_tokens 遇到上游 429 限流（或强制本地估算）时的降级模式。
+// 仅对 Anthropic API Key 账号生效；字段缺失或非法时回落 off（原样转发上游）。
+func (a *Account) GetCountTokensRateLimitFallbackMode() string {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+		return CountTokensRateLimitFallbackOff
+	}
+	raw, ok := a.Extra[CountTokensRateLimitFallbackExtraKey].(string)
+	if !ok {
+		return CountTokensRateLimitFallbackOff
+	}
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case CountTokensRateLimitFallbackLocalEstimate:
+		return CountTokensRateLimitFallbackLocalEstimate
+	case CountTokensRateLimitFallbackReturn404:
+		return CountTokensRateLimitFallbackReturn404
+	case CountTokensRateLimitFallbackLocalOnly:
+		return CountTokensRateLimitFallbackLocalOnly
+	default:
+		return CountTokensRateLimitFallbackOff
+	}
 }
 
 // WebSearch 模拟三态常量

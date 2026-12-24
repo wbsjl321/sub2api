@@ -45,6 +45,31 @@
     <!-- Edit-only slot: Codex hosted image_generation bridge policy -->
     <slot name="codex-image-tool" />
 
+    <!-- OpenAI 视频理解桥接（codex_video_read_bridge）三态开关 -->
+    <div v-if="showCodexVideoReadBridge">
+      <SettingRow
+        :label="t('admin.accounts.openai.codexVideoReadBridge')"
+        :hint="t('admin.accounts.openai.codexVideoReadBridgeDesc')"
+        :on="codexVideoReadBridgeMode !== 'auto'"
+        :summary="
+          codexVideoReadBridgeModeOptions.find(
+            (option) => option.value === codexVideoReadBridgeMode
+          )?.label ?? ''
+        "
+        :persistent-summary="true"
+      >
+        <template #control>
+          <div class="w-40">
+            <Select
+              v-model="codexVideoReadBridgeMode"
+              :options="codexVideoReadBridgeModeOptions"
+              :data-testid="`${mode}-codex-video-read-bridge-select`"
+            />
+          </div>
+        </template>
+      </SettingRow>
+    </div>
+
     <!-- OpenAI WS Mode 三态（off/ctx_pool/passthrough） -->
     <div
       v-if="showOpenAIWSMode"
@@ -206,6 +231,31 @@
                   label: t('admin.accounts.anthropic.apiKeyAuthSchemeBearer')
                 }
               ]"
+            />
+          </div>
+        </template>
+      </SettingRow>
+    </div>
+
+    <!-- Anthropic API Key: count_tokens 429 fallback mode -->
+    <div v-if="showAnthropicAPIKeySettings">
+      <SettingRow
+        :label="t('admin.accounts.anthropic.countTokensRateLimitFallback')"
+        :hint="t('admin.accounts.anthropic.countTokensRateLimitFallbackDesc')"
+        :on="anthropicCountTokensFallbackMode !== 'off'"
+        :summary="
+          anthropicCountTokensFallbackOptions.find(
+            (opt) => opt.value === anthropicCountTokensFallbackMode
+          )?.label ?? ''
+        "
+        :persistent-summary="true"
+        :test-id="`${mode}-anthropic-count-tokens-fallback`"
+      >
+        <template #control>
+          <div class="w-44 max-w-full sm:w-52">
+            <Select
+              v-model="anthropicCountTokensFallbackMode"
+              :options="anthropicCountTokensFallbackOptions"
             />
           </div>
         </template>
@@ -379,7 +429,7 @@
                     variant="ghost"
                     square
                     size="sm"
-                    icon="i-lucide-trash-2"
+                    icon="i-kubai-trash"
                     :aria-label="t('admin.accounts.formActions.remove')"
                     type="button"
                     @click="emit('remove-openai-compact-mapping', index)"
@@ -478,7 +528,7 @@
                 variant="outline"
                 size="xs"
                 type="button"
-                icon="i-lucide-scan-search"
+                icon="i-kubai-scan-search"
                 :loading="openAIMultimodalProbing"
                 :disabled="openAIMultimodalProbing"
                 data-testid="edit-openai-multimodal-probe-btn"
@@ -524,11 +574,13 @@ import type {
   OpenAICompactMode,
   OpenAIEndpointCapability,
   OpenAIMultimodalMode,
-  OpenAIResponsesMode
+  OpenAIResponsesMode,
+  OpenAIVideoReadBridgeMode
 } from '@/types'
 import type {
   AccountModelMapping,
   AnthropicAPIKeyAuthScheme,
+  AnthropicCountTokensFallbackMode,
   CodexFingerprintMode
 } from './useAccountFormPayload'
 
@@ -547,6 +599,7 @@ const props = withDefaults(
     showCodexCLIOnly?: boolean
     showCodexRequestCompression?: boolean
     showCodexFingerprintMode?: boolean
+    showCodexVideoReadBridge?: boolean
     showOpenAICompact?: boolean
     showOpenAIMultimodal?: boolean
     hasExtraSlots?: boolean
@@ -579,6 +632,7 @@ const props = withDefaults(
     showCodexCLIOnly: false,
     showCodexRequestCompression: false,
     showCodexFingerprintMode: false,
+    showCodexVideoReadBridge: false,
     showOpenAICompact: false,
     showOpenAIMultimodal: false,
     hasExtraSlots: false,
@@ -615,6 +669,10 @@ const anthropicAPIKeyAuthScheme = defineModel<AnthropicAPIKeyAuthScheme>(
   'anthropicAPIKeyAuthScheme',
   { default: 'x_api_key' }
 )
+const anthropicCountTokensFallbackMode = defineModel<AnthropicCountTokensFallbackMode>(
+  'anthropicCountTokensFallbackMode',
+  { default: 'off' }
+)
 const webSearchEmulationMode = defineModel<string>('webSearchEmulationMode', {
   default: 'default'
 })
@@ -628,6 +686,10 @@ const codexRequestCompressionEnabled = defineModel<boolean>('codexRequestCompres
 const codexFingerprintMode = defineModel<CodexFingerprintMode>('codexFingerprintMode', {
   default: 'off'
 })
+const codexVideoReadBridgeMode = defineModel<OpenAIVideoReadBridgeMode>(
+  'codexVideoReadBridgeMode',
+  { default: 'auto' }
+)
 const openAICompactMode = defineModel<OpenAICompactMode>('openAICompactMode', { default: 'auto' })
 const openAIMultimodalMode = defineModel<OpenAIMultimodalMode>('openAIMultimodalMode', {
   default: 'auto'
@@ -659,6 +721,7 @@ const hasAnyVisible = computed(() =>
     props.showCodexCLIOnly,
     props.showCodexRequestCompression,
     props.showCodexFingerprintMode,
+    props.showCodexVideoReadBridge,
     props.showOpenAICompact,
     props.showOpenAIMultimodal,
     props.hasExtraSlots
@@ -698,6 +761,18 @@ const codexFingerprintModeOptions = computed(() => [
   { value: 'full' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintFull') }
 ])
 
+const codexVideoReadBridgeModeOptions = computed(() => [
+  { value: 'auto' as OpenAIVideoReadBridgeMode, label: t('admin.accounts.openai.codexVideoReadBridgeAuto') },
+  {
+    value: 'force_on' as OpenAIVideoReadBridgeMode,
+    label: t('admin.accounts.openai.codexVideoReadBridgeForceOn')
+  },
+  {
+    value: 'force_off' as OpenAIVideoReadBridgeMode,
+    label: t('admin.accounts.openai.codexVideoReadBridgeForceOff')
+  }
+])
+
 const openAICompactModeOptions = computed(() => [
   { value: 'auto', label: t('admin.accounts.openai.compactModeAuto') },
   { value: 'force_on', label: t('admin.accounts.openai.compactModeForceOn') },
@@ -708,5 +783,24 @@ const openAIMultimodalModeOptions = computed(() => [
   { value: 'auto', label: t('admin.accounts.openai.multimodalModeAuto') },
   { value: 'force_on', label: t('admin.accounts.openai.multimodalModeForceOn') },
   { value: 'force_off', label: t('admin.accounts.openai.multimodalModeForceOff') }
+])
+
+const anthropicCountTokensFallbackOptions = computed(() => [
+  {
+    value: 'off' as AnthropicCountTokensFallbackMode,
+    label: t('admin.accounts.anthropic.countTokensRateLimitFallbackOff')
+  },
+  {
+    value: 'local_estimate' as AnthropicCountTokensFallbackMode,
+    label: t('admin.accounts.anthropic.countTokensRateLimitFallbackLocalEstimate')
+  },
+  {
+    value: 'return_404' as AnthropicCountTokensFallbackMode,
+    label: t('admin.accounts.anthropic.countTokensRateLimitFallbackReturn404')
+  },
+  {
+    value: 'local_only' as AnthropicCountTokensFallbackMode,
+    label: t('admin.accounts.anthropic.countTokensRateLimitFallbackLocalOnly')
+  }
 ])
 </script>

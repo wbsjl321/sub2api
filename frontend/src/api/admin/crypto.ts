@@ -30,12 +30,20 @@ export type EVMForwarderChainStatusState =
   | 'unconfigured'
   | 'rpc_error'
 
+export interface EVMForwarderRetiredHub {
+  treasury: string
+  hub_addresses: Record<string, string>
+  init_code_hash: string
+}
+
 export interface EVMForwarderConfig {
   enabled: boolean
+  auto_rotate_legacy?: boolean
   treasury: string
   init_code_hash: string
-  hub_addresses: Record<string, string>
+  hub_addresses?: Record<string, string>
   allowed_tokens?: Record<string, string[]>
+  retired_hubs?: EVMForwarderRetiredHub[]
 }
 
 export interface EVMForwarderChainStatus {
@@ -60,6 +68,9 @@ export interface EVMForwarderStatus {
   legacy_hd_eoa_count: number
   forwarder_count: number
   chains: EVMForwarderChainStatus[]
+  env_pinned?: boolean
+  retired_hubs_count?: number
+  is_crypto_worker?: boolean
 }
 
 export interface CryptoSharedChainConfig {
@@ -87,6 +98,10 @@ export interface CryptoCreditRatePreview {
   bonus_percent?: number
   base_rate?: number | null
   effective_rate?: number | null
+  okx_rate?: number | null
+  binance_rate?: number | null
+  okx_sample_count?: number
+  binance_sample_count?: number
   source?: string
   cached: boolean
   cache_ttl_seconds: number
@@ -135,10 +150,12 @@ export interface CryptoConfig {
   credit_multiplier: number
   // Optional percentage bonus added on top of the resolved credit rate (0 = disabled, e.g. 1 => +1%).
   credit_bonus_percent?: number
-  // USDT-to-balance conversion mode: fixed custom multiplier or OKX C2C lowest-10 average (10m cache).
+  // USDT-to-balance conversion mode: fixed custom multiplier or Binance & OKX C2C lowest-5 average (10m cache).
   credit_rate_mode?: CreditRateMode
   // Optional override for OKX's public C2C order-book URL; blank keeps the stored URL.
   okx_c2c_price_url?: string
+  // Optional override for Binance's public C2C search URL; blank keeps the stored URL.
+  binance_c2c_price_url?: string
   // Ticker endpoint that settles native-coin (ETH/BNB) credits. Empty uses the
   // server's public default.
   native_price_url: string
@@ -146,6 +163,17 @@ export interface CryptoConfig {
   shared_address?: CryptoSharedAddressConfig
   // Optional CREATE2 forwarder auto-sweep mode for EVM deposit addresses.
   evm_forwarder?: EVMForwarderConfig
+  // Present when signer shards have pinned the sweep destination / forwarder config.
+  sweep_destination_lock?: {
+    evm?: string
+    solana?: string
+    forwarder_enabled?: boolean
+    forwarder_treasury?: string
+    forwarder_hub_addresses?: Record<string, string>
+    forwarder_init_code_hash?: string
+    locked_at?: string
+    locked_by_user_id?: number
+  } | null
 }
 
 export type CryptoConfigPatch = Partial<Omit<CryptoConfig, 'hot_index' | 'rpc_configured'>>
@@ -156,6 +184,7 @@ export interface DepositAddress {
   family: string
   address: string
   status: string
+  has_active_sibling?: boolean
   credited_total: number
   swept_total: number
   deposit_count: number
@@ -830,7 +859,12 @@ export async function getEVMForwarderStatus(signal?: AbortSignal): Promise<EVMFo
     operator_address: typeof raw.operator_address === 'string' ? raw.operator_address.trim() : '',
     legacy_hd_eoa_count: Number.isFinite(Number(raw.legacy_hd_eoa_count)) ? Math.max(0, Math.trunc(Number(raw.legacy_hd_eoa_count))) : 0,
     forwarder_count: Number.isFinite(Number(raw.forwarder_count)) ? Math.max(0, Math.trunc(Number(raw.forwarder_count))) : 0,
-    chains
+    chains,
+    ...(typeof raw.env_pinned === 'boolean' ? { env_pinned: raw.env_pinned } : {}),
+    ...(raw.retired_hubs_count !== undefined && Number.isFinite(Number(raw.retired_hubs_count))
+      ? { retired_hubs_count: Math.max(0, Math.trunc(Number(raw.retired_hubs_count))) }
+      : {}),
+    ...(typeof raw.is_crypto_worker === 'boolean' ? { is_crypto_worker: raw.is_crypto_worker } : {})
   }
 }
 
@@ -1057,7 +1091,7 @@ async function checkedDownload(response: { data: Blob; status: number }): Promis
   throw { ...detail, status: response.status }
 }
 
-export type WalletOperationAction = 'sweep' | 'destination_change' | 'shared_address_change' | 'export_mnemonics' | 'export_private_key'
+export type WalletOperationAction = 'sweep' | 'destination_change' | 'shared_address_change' | 'forwarder_config_change' | 'export_mnemonics' | 'export_private_key'
 
 // Intent notification precedes payment verification. The server sends the
 // separate verified notification itself; the client cannot assert verification.

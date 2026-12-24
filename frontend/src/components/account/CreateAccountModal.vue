@@ -147,7 +147,7 @@
               variant="outline"
               :highlight="form.platform === 'typesafe'"
               :aria-pressed="form.platform === 'typesafe'"
-              icon="i-lucide-shield-check"
+              icon="i-kubai-shield-check"
               title="TypeSafe / Jev"
               :ui="choiceCardUi"
               @click="selectTypeSafePlatform()"
@@ -166,7 +166,7 @@
               variant="outline"
               :highlight="accountCategory === 'oauth-based'"
               :aria-pressed="accountCategory === 'oauth-based'"
-              icon="i-lucide-sparkles"
+              icon="i-kubai-sparkles"
               :title="t('admin.accounts.claudeCode')"
               :description="t('admin.accounts.oauthSetupToken')"
               :ui="choiceCardUi"
@@ -179,7 +179,7 @@
               variant="outline"
               :highlight="accountCategory === 'apikey'"
               :aria-pressed="accountCategory === 'apikey'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="t('admin.accounts.claudeConsole')"
               :description="t('admin.accounts.apiKey')"
               :ui="choiceCardUi"
@@ -192,7 +192,7 @@
               variant="outline"
               :highlight="accountCategory === 'bedrock'"
               :aria-pressed="accountCategory === 'bedrock'"
-              icon="i-lucide-cloud"
+              icon="i-kubai-cloud"
               :title="t('admin.accounts.bedrockLabel')"
               :description="t('admin.accounts.bedrockDesc')"
               :ui="choiceCardUi"
@@ -205,7 +205,7 @@
               variant="outline"
               :highlight="accountCategory === 'service_account'"
               :aria-pressed="accountCategory === 'service_account'"
-              icon="i-lucide-cloud"
+              icon="i-kubai-cloud"
               :title="'Vertex'"
               :description="'Service Account'"
               :ui="choiceCardUi"
@@ -214,7 +214,7 @@
   
           </div>
   
-          <UAlert v-if="accountCategory === 'service_account'" color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.vertexAnthropicHint')" class="mt-3" />
+          <UAlert v-if="accountCategory === 'service_account'" color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.vertexAnthropicHint')" class="mt-3" />
         </div>
 
         <!-- Account Type Selection (OpenAI) -->
@@ -228,7 +228,7 @@
               variant="outline"
               :highlight="accountCategory === 'oauth-based'"
               :aria-pressed="accountCategory === 'oauth-based'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="'OAuth'"
               :description="t('admin.accounts.types.chatgptOauth')"
               :ui="choiceCardUi"
@@ -241,7 +241,7 @@
               variant="outline"
               :highlight="accountCategory === 'apikey'"
               :aria-pressed="accountCategory === 'apikey'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="'API Key'"
               :description="t('admin.accounts.types.responsesApi')"
               :ui="choiceCardUi"
@@ -254,7 +254,7 @@
               variant="outline"
               :highlight="accountCategory === 'cloudflare'"
               :aria-pressed="accountCategory === 'cloudflare'"
-              icon="i-lucide-cloud"
+              icon="i-kubai-cloud"
               :title="'Cloudflare'"
               :description="t('admin.accounts.types.cloudflareWorkers')"
               :ui="choiceCardUi"
@@ -289,7 +289,7 @@
               variant="outline"
               :highlight="accountCategory === 'apikey'"
               :aria-pressed="accountCategory === 'apikey'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="'API Key'"
               :description="t('admin.accounts.types.responsesApi')"
               :ui="choiceCardUi"
@@ -310,7 +310,7 @@
               variant="outline"
               :highlight="accountMode === 'payg'"
               :aria-pressed="accountMode === 'payg'"
-              icon="i-lucide-credit-card"
+              icon="i-kubai-credit-card"
               :title="t('admin.accounts.cnProviders.accountMode.payg')"
               :description="t('admin.accounts.cnProviders.accountMode.paygDesc')"
               :ui="choiceCardUi"
@@ -323,7 +323,7 @@
               variant="outline"
               :highlight="accountMode === 'coding'"
               :aria-pressed="accountMode === 'coding'"
-              icon="i-lucide-zap"
+              icon="i-kubai-zap"
               :title="t('admin.accounts.cnProviders.accountMode.coding')"
               :description="t('admin.accounts.cnProviders.accountMode.codingDesc')"
               :ui="choiceCardUi"
@@ -363,7 +363,7 @@
               color="primary"
               variant="link"
               size="xs"
-              icon="i-lucide-circle-help"
+              icon="i-kubai-circle-help"
               type="button"
               @click="showGeminiHelpDialog = true"
             >{{ t('admin.accounts.gemini.helpButton') }}</UButton>
@@ -376,7 +376,7 @@
               variant="outline"
               :highlight="accountCategory === 'oauth-based'"
               :aria-pressed="accountCategory === 'oauth-based'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="t('admin.accounts.gemini.accountType.oauthTitle')"
               :description="t('admin.accounts.gemini.accountType.oauthDesc')"
               :ui="choiceCardUi"
@@ -389,7 +389,7 @@
               variant="outline"
               :highlight="accountCategory === 'apikey'"
               :aria-pressed="accountCategory === 'apikey'"
-              icon="i-lucide-key-round"
+              icon="i-kubai-key-round"
               :title="t('admin.accounts.gemini.accountType.apiKeyTitle')"
               :description="t('admin.accounts.gemini.accountType.apiKeyDesc')"
               :ui="choiceCardUi"
@@ -402,7 +402,7 @@
               variant="outline"
               :highlight="accountCategory === 'service_account'"
               :aria-pressed="accountCategory === 'service_account'"
-              icon="i-lucide-cloud"
+              icon="i-kubai-cloud"
               :title="'Vertex'"
               :description="'Service Account'"
               :ui="choiceCardUi"
@@ -427,7 +427,7 @@
             </div>
           </div>
   
-          <UAlert v-if="accountCategory === 'service_account'" color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.vertexGeminiHint')" class="mt-3" />
+          <UAlert v-if="accountCategory === 'service_account'" color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.vertexGeminiHint')" class="mt-3" />
   
           <!-- OAuth Type Selection (only show when oauth-based is selected) -->
           <div v-if="accountCategory === 'oauth-based'" class="mt-4">
@@ -440,7 +440,7 @@
                 variant="outline"
                 :highlight="geminiOAuthType === 'google_one'"
                 :aria-pressed="geminiOAuthType === 'google_one'"
-                icon="i-lucide-user"
+                icon="i-kubai-user"
                 :title="'Google One'"
                 :description="t('admin.accounts.gemini.oauthType.googleOneDesc')"
                 :ui="choiceCardUi"
@@ -463,7 +463,7 @@
                 variant="outline"
                 :highlight="geminiOAuthType === 'code_assist'"
                 :aria-pressed="geminiOAuthType === 'code_assist'"
-                icon="i-lucide-cloud"
+                icon="i-kubai-cloud"
                 :title="'GCP Code Assist'"
                 :description="t('admin.accounts.gemini.oauthType.codeAssistDesc')"
                 :ui="choiceCardUi"
@@ -501,7 +501,7 @@
                 type="button"
                 @click="showAdvancedOAuth = !showAdvancedOAuth"
               >
-                <UIcon name="i-lucide-chevron-right" :class="['size-4 transition-transform', showAdvancedOAuth ? 'rotate-90' : '']" />
+                <UIcon name="i-kubai-chevron-right" :class="['size-4 transition-transform', showAdvancedOAuth ? 'rotate-90' : '']" />
                 <span>
                   {{
                     showAdvancedOAuth
@@ -520,7 +520,7 @@
                 variant="outline"
                 :highlight="geminiOAuthType === 'ai_studio'"
                 :aria-pressed="geminiOAuthType === 'ai_studio'"
-                icon="i-lucide-sparkles"
+                icon="i-kubai-sparkles"
                 :title="t('admin.accounts.gemini.oauthType.customTitle')"
                 :description="t('admin.accounts.gemini.oauthType.customDesc')"
                 :ui="choiceCardUi"
@@ -603,7 +603,7 @@
               variant="outline"
               :highlight="antigravityAccountType === 'oauth'"
               :aria-pressed="antigravityAccountType === 'oauth'"
-              icon="i-lucide-key"
+              icon="i-kubai-key"
               :title="'OAuth'"
               :description="t('admin.accounts.types.antigravityOauth')"
               :ui="choiceCardUi"
@@ -616,7 +616,7 @@
               variant="outline"
               :highlight="antigravityAccountType === 'upstream'"
               :aria-pressed="antigravityAccountType === 'upstream'"
-              icon="i-lucide-cloud"
+              icon="i-kubai-cloud"
               :title="'API Key'"
               :description="t('admin.accounts.types.antigravityApikey')"
               :ui="choiceCardUi"
@@ -747,7 +747,7 @@
                   min="5"
                   max="1440"
                   step="1"
-                  :placeholder="t('admin.accounts.upstreamBilling.followGlobalDefault')"
+                  :placeholder="probeRateIntervalPlaceholder"
                   class="w-full"
                 />
               </UFormField>
@@ -761,7 +761,7 @@
                   min="5"
                   max="1440"
                   step="1"
-                  :placeholder="t('admin.accounts.upstreamBilling.followGlobalDefault')"
+                  :placeholder="probeBalanceIntervalPlaceholder"
                   class="w-full"
                 />
               </UFormField>
@@ -772,7 +772,7 @@
         <!-- Vertex Service Account -->
         <div v-if="(form.platform === 'gemini' || form.platform === 'anthropic') && accountCategory === 'service_account'" class="space-y-4">
           <div>
-            <label class="mb-1.5 block text-sm font-medium text-default">Service Account JSON</label>
+            <label class="mb-1.5 block text-sm font-medium text-default">{{ t('admin.accounts.vertexSaJsonLabel') }}</label>
             <input
               ref="vertexServiceAccountFileInput"
               type="file"
@@ -817,8 +817,8 @@
                 v-if="vertexClientEmail"
                 class="mt-3 rounded-md border border-default bg-default px-3 py-2 text-xs text-highlighted"
               >
-                <div class="truncate">Project ID: <span class="font-mono">{{ vertexProjectId }}</span></div>
-                <div class="truncate">Client Email: <span class="font-mono">{{ vertexClientEmail }}</span></div>
+                <div class="truncate">{{ t('admin.accounts.vertexProjectIdLabel') }}: <span class="font-mono">{{ vertexProjectId }}</span></div>
+                <div class="truncate">{{ t('admin.accounts.vertexClientEmailLabel') }}: <span class="font-mono">{{ vertexClientEmail }}</span></div>
               </div>
             </div>
             <p class="mt-1.5 text-xs text-muted">{{ t('admin.accounts.vertexSaJsonUploadHint') }}</p>
@@ -941,7 +941,7 @@
                   min="5"
                   max="1440"
                   step="1"
-                  :placeholder="t('admin.accounts.upstreamBilling.followGlobalDefault')"
+                  :placeholder="probeRateIntervalPlaceholder"
                   data-testid="create-upstream-billing-probe-interval-input"
                   class="w-full"
                 />
@@ -956,7 +956,7 @@
                   min="5"
                   max="1440"
                   step="1"
-                  :placeholder="t('admin.accounts.upstreamBilling.followGlobalDefault')"
+                  :placeholder="probeBalanceIntervalPlaceholder"
                   data-testid="create-upstream-billing-probe-balance-interval-input"
                   class="w-full"
                 />
@@ -1167,7 +1167,21 @@
             @add-mapping="addModelMapping"
             @remove-mapping="removeModelMapping"
             @add-preset-mapping="addPresetMapping"
-          />
+          >
+            <template #whitelist-after>
+              <ModelWhitelistAutoSyncPanel
+                v-if="form.type === 'apikey' && formCaps.allowModelWhitelistAutoSync"
+                :enabled="modelAutoSyncEnabled"
+                :interval-hours="modelAutoSyncIntervalHours"
+                account-type="apikey"
+                :global-settings="globalModelAutoSyncSettings"
+                :has-custom-mapping="modelMappings.length > 0"
+                :persisted-enabled="false"
+                @update:enabled="handleCreateModelAutoSyncEnabledChange"
+                @update:interval-hours="handleCreateModelAutoSyncIntervalChange"
+              />
+            </template>
+          </AccountModelRestrictionSection>
         </div>
 
         <div v-if="form.platform === 'anthropic' && accountCategory === 'bedrock'" class="space-y-4">
@@ -1334,7 +1348,7 @@
             </SettingRow>
   
             <div v-if="headerOverrideEnabled" class="space-y-3 pb-3 ps-4">
-              <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.headerOverride.info')" />
+              <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.headerOverride.info')" />
   
               <HeaderOverrideEditor
                 :rows="headerOverrideRows"
@@ -1370,7 +1384,7 @@
           </SettingRow>
   
           <div v-if="headerOverrideEnabled" class="space-y-3 pb-3 ps-4">
-            <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.headerOverride.info')" />
+            <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.headerOverride.info')" />
   
             <HeaderOverrideEditor
               :rows="headerOverrideRows"
@@ -1405,7 +1419,7 @@
         />
 
         <UCollapsible>
-          <UButton type="button" color="neutral" variant="ghost" data-testid="create-advanced-options-toggle" :label="t('admin.accounts.advancedOptions')" trailing-icon="i-lucide-chevron-down" class="group -ms-2.5 font-semibold text-highlighted" :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }" />
+          <UButton type="button" color="neutral" variant="ghost" data-testid="create-advanced-options-toggle" :label="t('admin.accounts.advancedOptions')" trailing-icon="i-kubai-chevron-down" class="group -ms-2.5 font-semibold text-highlighted" :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }" />
           <template #content>
             <div class="grid min-w-0 gap-[18px] pt-4">
               <SettingGroup :title="t('admin.accounts.formSections.scheduling')">
@@ -1455,6 +1469,7 @@
                 :show-codex-c-l-i-only="form.platform === 'openai' && accountCategory === 'oauth-based'"
                 :show-codex-request-compression="form.platform === 'openai' && accountCategory === 'oauth-based'"
                 :show-codex-fingerprint-mode="form.platform === 'openai' && accountCategory === 'oauth-based'"
+                :show-codex-video-read-bridge="form.platform === 'openai' && (form.type === 'oauth' || accountCategory === 'apikey')"
                 :show-open-a-i-compact="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
                 :show-open-a-i-multimodal="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
                 :open-a-i-endpoint-capabilities="openAIEndpointCapabilities"
@@ -1471,11 +1486,13 @@
                 v-model:open-a-i-image-size-tiers="openAIImageSizeTiers"
                 v-model:anthropic-passthrough-enabled="anthropicPassthroughEnabled"
                 v-model:anthropic-a-p-i-key-auth-scheme="anthropicAPIKeyAuthScheme"
+                v-model:anthropic-count-tokens-fallback-mode="anthropicCountTokensFallbackMode"
                 v-model:web-search-emulation-mode="webSearchEmulationMode"
                 v-model:codex-c-l-i-only-enabled="codexCLIOnlyEnabled"
                 v-model:codex-c-l-i-only-app-server-enabled="codexCLIOnlyAppServerEnabled"
                 v-model:codex-request-compression-enabled="codexRequestCompressionEnabled"
                 v-model:codex-fingerprint-mode="codexFingerprintMode"
+                v-model:codex-video-read-bridge-mode="codexVideoReadBridgeMode"
                 v-model:open-a-i-compact-mode="openAICompactMode"
                 v-model:open-a-i-multimodal-mode="openAIMultimodalMode"
                 v-model:open-a-i-multimodal-auto-probe-enabled="openAIMultimodalAutoProbeEnabled"
@@ -1623,7 +1640,7 @@
           v-if="!wizardOnLastStep && !wizardShowsAll"
           color="primary"
           type="button"
-          trailing-icon="i-lucide-arrow-right"
+          trailing-icon="i-kubai-arrow-right"
           data-testid="wizard-next"
           @click="wizardNext"
         >
@@ -1634,7 +1651,7 @@
           v-show="wizardOnLastStep || wizardShowsAll"
           color="primary"
           variant="soft"
-          icon="i-lucide-play"
+          icon="i-kubai-play"
           type="button"
           :disabled="submitting || Boolean(createAccountRateMultiplierError)"
           :loading="submitting && pendingSaveAndTest"
@@ -1883,6 +1900,12 @@ import AccountModelRestrictionSection from '@/components/account/sections/Accoun
 import AccountQuotaControlSection from '@/components/account/sections/AccountQuotaControlSection.vue'
 import AccountSchedulingFields from '@/components/account/sections/AccountSchedulingFields.vue'
 import AccountTempUnschedSection from '@/components/account/sections/AccountTempUnschedSection.vue'
+import ModelWhitelistAutoSyncPanel from '@/components/account/ModelWhitelistAutoSyncPanel.vue'
+import {
+  balanceAlertConfigFromCreateDefaults,
+  defaultAPIKeyAccountCreateDefaults,
+  rateGuardConfigFromCreateDefaults
+} from '@/components/account/upstreamBillingDefaults'
 import {
   DEFAULT_POOL_MODE_RETRY_COUNT,
   applyAccountQuotaLimitsExtra,
@@ -1904,6 +1927,7 @@ import {
   useOpenAIEndpointCapabilities,
   useTempUnschedForm,
   type AnthropicAPIKeyAuthScheme,
+  type AnthropicCountTokensFallbackMode,
   type CodexFingerprintMode
 } from '@/components/account/sections/useAccountFormPayload'
 import { adminAPI } from '@/api/admin'
@@ -1924,8 +1948,12 @@ import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
 import type {
+  APIKeyAccountCreateDefaults,
   Account,
+  ModelWhitelistAutoSyncSettings,
   Proxy,
+  UpstreamBillingProbeSettings,
+  UpstreamRateGuardConfig,
   AdminGroup,
   Group,
   AccountPlatform,
@@ -1934,6 +1962,7 @@ import type {
   CodexSessionImportMessage,
   OpenAICompactMode,
   OpenAIMultimodalMode,
+  OpenAIVideoReadBridgeMode,
   OpenAIResponsesMode,
   OpenAIEndpointCapability,
   UpstreamBalanceAlertConfig
@@ -2226,10 +2255,93 @@ const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
 const cloudflareAccountID = ref('')
+const globalCreateDefaults = ref<APIKeyAccountCreateDefaults>(defaultAPIKeyAccountCreateDefaults())
+const globalProbeSettings = ref<UpstreamBillingProbeSettings | null>(null)
+const globalModelAutoSyncSettings = ref<ModelWhitelistAutoSyncSettings | null>(null)
+const createDefaultsTouched = reactive({
+  pool: false,
+  probe: false,
+  rateSync: false,
+  balanceAlert: false,
+  modelAutoSync: false
+})
 const upstreamBillingAutoProbeEnabled = ref(true)
 const upstreamBillingRateSyncEnabled = ref(true)
 const upstreamBillingProbeIntervalInput = ref('')
 const upstreamBillingProbeBalanceIntervalInput = ref('')
+const modelAutoSyncEnabled = ref(true)
+const modelAutoSyncIntervalHours = ref<number | null>(null)
+const upstreamRateGuardConfig = ref<UpstreamRateGuardConfig>(rateGuardConfigFromCreateDefaults())
+
+const probeRateIntervalPlaceholder = computed(() => {
+  const mins = globalProbeSettings.value?.interval_minutes
+  return typeof mins === 'number' && mins >= 5
+    ? t('admin.accounts.upstreamBilling.followGlobalDefaultWithMinutes', { minutes: mins })
+    : t('admin.accounts.upstreamBilling.followGlobalDefault')
+})
+const probeBalanceIntervalPlaceholder = computed(() => {
+  const mins = globalProbeSettings.value?.balance_interval_minutes ?? globalProbeSettings.value?.interval_minutes
+  return typeof mins === 'number' && mins >= 5
+    ? t('admin.accounts.upstreamBilling.followGlobalDefaultWithMinutes', { minutes: mins })
+    : t('admin.accounts.upstreamBilling.followGlobalDefault')
+})
+
+const handleCreateModelAutoSyncEnabledChange = (val: boolean) => {
+  createDefaultsTouched.modelAutoSync = true
+  modelAutoSyncEnabled.value = val
+}
+const handleCreateModelAutoSyncIntervalChange = (val: number | null) => {
+  createDefaultsTouched.modelAutoSync = true
+  modelAutoSyncIntervalHours.value = val
+}
+
+const applyLoadedCreateDefaults = (defaults: APIKeyAccountCreateDefaults) => {
+  if (!createDefaultsTouched.pool) {
+    if (form.type === 'apikey') {
+      poolModeEnabled.value = defaults.pool_mode_enabled
+    }
+    poolModeRetryCount.value = defaults.pool_mode_retry_count
+  }
+  if (!createDefaultsTouched.probe) {
+    upstreamBillingAutoProbeEnabled.value = defaults.upstream_billing_probe_enabled
+  }
+  if (!createDefaultsTouched.rateSync) {
+    upstreamBillingRateSyncEnabled.value =
+      upstreamBillingAutoProbeEnabled.value && defaults.upstream_billing_rate_sync_enabled
+  }
+  if (!createDefaultsTouched.balanceAlert) {
+    upstreamBalanceAlertConfig.value = balanceAlertConfigFromCreateDefaults(defaults)
+  }
+  upstreamRateGuardConfig.value = rateGuardConfigFromCreateDefaults(defaults)
+}
+
+const hydrateGlobalCreateDefaults = async () => {
+  if (!formCaps.value.allowModelWhitelistAutoSync) return
+  if (typeof adminAPI.accounts.getAPIKeyAccountCreateDefaults === 'function') {
+    void Promise.resolve(adminAPI.accounts.getAPIKeyAccountCreateDefaults()).then((loaded) => {
+      if (!loaded) return
+      const merged = { ...defaultAPIKeyAccountCreateDefaults(), ...loaded }
+      globalCreateDefaults.value = merged
+      applyLoadedCreateDefaults(merged)
+    }).catch(() => {
+      // Keep built-in defaults on error.
+    })
+  }
+  if (typeof adminAPI.accounts.getUpstreamBillingProbeSettings === 'function') {
+    void Promise.resolve(adminAPI.accounts.getUpstreamBillingProbeSettings()).then((loaded) => {
+      if (loaded) globalProbeSettings.value = loaded
+    }).catch(() => {})
+  }
+  if (typeof adminAPI.accounts.getModelWhitelistAutoSyncSettings === 'function') {
+    void Promise.resolve(adminAPI.accounts.getModelWhitelistAutoSyncSettings()).then((loaded) => {
+      if (!loaded) return
+      globalModelAutoSyncSettings.value = loaded
+      if (!createDefaultsTouched.modelAutoSync) {
+        modelAutoSyncEnabled.value = loaded.default_enabled !== false
+      }
+    }).catch(() => {})
+  }
+}
 
 const parseOptionalProbeIntervalMinutes = (raw: string | number | null | undefined): { valid: boolean; value: number | null } => {
   const s = String(raw ?? '').trim()
@@ -2244,25 +2356,31 @@ const upstreamBalanceAlertConfig = ref<UpstreamBalanceAlertConfig>(defaultCreate
 const schedulingFieldsRef = ref<InstanceType<typeof AccountSchedulingFields> | null>(null)
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
+  createDefaultsTouched.rateSync = true
   upstreamBillingRateSyncEnabled.value = enabled
   if (enabled) {
+    createDefaultsTouched.probe = true
     upstreamBillingAutoProbeEnabled.value = true
   }
 }
 
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
+  createDefaultsTouched.probe = true
   upstreamBillingAutoProbeEnabled.value = enabled
   if (!enabled) {
+    createDefaultsTouched.rateSync = true
     upstreamBillingRateSyncEnabled.value = false
   }
 }
 
 const handleUpstreamBalanceAlertConfigChange = (next: UpstreamBalanceAlertConfig) => {
+  createDefaultsTouched.balanceAlert = true
   const turningOn =
     (!upstreamBalanceAlertConfig.value.enabled && next.enabled) ||
     (!upstreamBalanceAlertConfig.value.auto_pause_enabled && next.auto_pause_enabled)
   upstreamBalanceAlertConfig.value = next
   if (turningOn && !upstreamBillingAutoProbeEnabled.value) {
+    createDefaultsTouched.probe = true
     upstreamBillingAutoProbeEnabled.value = true
   }
 }
@@ -2617,8 +2735,10 @@ const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 const codexRequestCompressionEnabled = ref(false)
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
+const codexVideoReadBridgeMode = ref<OpenAIVideoReadBridgeMode>('auto')
 const anthropicPassthroughEnabled = ref(false)
 const anthropicAPIKeyAuthScheme = ref<AnthropicAPIKeyAuthScheme>('x_api_key')
+const anthropicCountTokensFallbackMode = ref<AnthropicCountTokensFallbackMode>('off')
 const webSearchEmulationMode = ref('default')
 const webSearchGlobalEnabled = ref(false)
 
@@ -2958,7 +3078,7 @@ watch(
   () => form.type,
   (nextType, prevType) => {
     if (nextType === prevType) return
-    poolModeEnabled.value = nextType === 'apikey'
+    poolModeEnabled.value = nextType === 'apikey' ? globalCreateDefaults.value.pool_mode_enabled : false
   },
   { immediate: true }
 )
@@ -2967,9 +3087,12 @@ watch(
   isUpstreamBillingProbeSupported,
   (supported, prevSupported) => {
     if (supported && prevSupported === false) {
-      upstreamBillingAutoProbeEnabled.value = true
-      upstreamBillingRateSyncEnabled.value = true
-      upstreamBalanceAlertConfig.value = defaultCreateUpstreamBalanceAlertConfig()
+      const defaults = globalCreateDefaults.value
+      upstreamBillingAutoProbeEnabled.value = defaults.upstream_billing_probe_enabled
+      upstreamBillingRateSyncEnabled.value =
+        defaults.upstream_billing_probe_enabled && defaults.upstream_billing_rate_sync_enabled
+      upstreamBalanceAlertConfig.value = balanceAlertConfigFromCreateDefaults(defaults)
+      upstreamRateGuardConfig.value = rateGuardConfigFromCreateDefaults(defaults)
     }
   }
 )
@@ -3075,6 +3198,7 @@ watch(
     if (newPlatform !== 'anthropic') {
       anthropicPassthroughEnabled.value = false
       anthropicAPIKeyAuthScheme.value = 'x_api_key'
+      anthropicCountTokensFallbackMode.value = 'off'
       webSearchEmulationMode.value = 'default'
     }
     // 请求头覆写为平台相关配置（常用头集合不同），切换平台时清空，
@@ -3107,6 +3231,7 @@ watch(
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
       anthropicAPIKeyAuthScheme.value = 'x_api_key'
+      anthropicCountTokensFallbackMode.value = 'off'
       webSearchEmulationMode.value = 'default'
     }
   }
@@ -3376,8 +3501,14 @@ const resetForm = () => {
   antigravityModelRestrictionMode.value = 'mapping'
   antigravityWhitelistModels.value = []
   loadAntigravityDefaultMappingsForForm()
-  poolModeEnabled.value = !formCaps.value.allowInteractiveOAuth
-  poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
+  const defaults = globalCreateDefaults.value
+  createDefaultsTouched.pool = false
+  createDefaultsTouched.probe = false
+  createDefaultsTouched.rateSync = false
+  createDefaultsTouched.balanceAlert = false
+  createDefaultsTouched.modelAutoSync = false
+  poolModeEnabled.value = !formCaps.value.allowInteractiveOAuth ? defaults.pool_mode_enabled : false
+  poolModeRetryCount.value = defaults.pool_mode_retry_count
   poolModeRetryStatusCodesInput.value = ''
   customErrorCodesEnabled.value = false
   selectedErrorCodes.value = []
@@ -3396,11 +3527,15 @@ const resetForm = () => {
   openAILongContextBillingEnabled.value = false
   openAILongContextBillingTouched.value = false
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
-  upstreamBillingAutoProbeEnabled.value = true
-  upstreamBillingRateSyncEnabled.value = true
+  upstreamBillingAutoProbeEnabled.value = defaults.upstream_billing_probe_enabled
+  upstreamBillingRateSyncEnabled.value =
+    defaults.upstream_billing_probe_enabled && defaults.upstream_billing_rate_sync_enabled
   upstreamBillingProbeIntervalInput.value = ''
   upstreamBillingProbeBalanceIntervalInput.value = ''
-  upstreamBalanceAlertConfig.value = defaultCreateUpstreamBalanceAlertConfig()
+  upstreamBalanceAlertConfig.value = balanceAlertConfigFromCreateDefaults(defaults)
+  upstreamRateGuardConfig.value = rateGuardConfigFromCreateDefaults(defaults)
+  modelAutoSyncEnabled.value = globalModelAutoSyncSettings.value?.default_enabled !== false
+  modelAutoSyncIntervalHours.value = null
   openAICompactMode.value = 'auto'
   openAIMultimodalMode.value = 'auto'
   openAIMultimodalAutoProbeEnabled.value = true
@@ -3412,8 +3547,10 @@ const resetForm = () => {
   codexCLIOnlyAppServerEnabled.value = false
   codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
+  codexVideoReadBridgeMode.value = 'auto'
   anthropicPassthroughEnabled.value = false
   anthropicAPIKeyAuthScheme.value = 'x_api_key'
+  anthropicCountTokensFallbackMode.value = 'off'
   webSearchEmulationMode.value = 'default'
   // Reset quota control state
   resetAnthropicOAuthQuotaState(oauthQuota)
@@ -3518,6 +3655,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   } else {
     delete extra.openai_multimodal_mode
   }
+  if (codexVideoReadBridgeMode.value !== 'auto') {
+    extra.codex_video_read_bridge = codexVideoReadBridgeMode.value
+  } else {
+    delete extra.codex_video_read_bridge
+  }
   if (openAIMultimodalMode.value === 'auto' && !openAIMultimodalAutoProbeEnabled.value) {
     extra.openai_multimodal_auto_probe = false
   } else {
@@ -3575,6 +3717,11 @@ const buildAnthropicExtra = (base?: Record<string, unknown>): Record<string, unk
     extra.anthropic_apikey_auth_scheme = 'authorization_bearer'
   } else {
     delete extra.anthropic_apikey_auth_scheme
+  }
+  if (anthropicCountTokensFallbackMode.value === 'off') {
+    delete extra.count_tokens_rate_limit_fallback
+  } else {
+    extra.count_tokens_rate_limit_fallback = anthropicCountTokensFallbackMode.value
   }
   if (webSearchEmulationMode.value === 'default') {
     delete extra.web_search_emulation
@@ -3688,7 +3835,52 @@ const applyOptionalUpstreamBillingExtra = (
   nextExtra.upstream_balance_alert = validated.payload
   mutated = true
 
+  if (upstreamRateGuardConfig.value.enabled) {
+    const guardPayload: Record<string, unknown> = {
+      enabled: true,
+      mode: upstreamRateGuardConfig.value.mode,
+      auto_resume: upstreamRateGuardConfig.value.auto_resume !== false
+    }
+    if (
+      upstreamRateGuardConfig.value.max_rate_multiplier != null &&
+      Number.isFinite(upstreamRateGuardConfig.value.max_rate_multiplier) &&
+      upstreamRateGuardConfig.value.max_rate_multiplier >= 0
+    ) {
+      guardPayload.max_rate_multiplier = upstreamRateGuardConfig.value.max_rate_multiplier
+    }
+    nextExtra.upstream_rate_guard = guardPayload
+    mutated = true
+  }
+
   return { ok: true, extra: mutated ? nextExtra : extra }
+}
+
+const applyOptionalModelAutoSyncExtra = (
+  extra: Record<string, unknown> | undefined,
+  accountType: AccountType
+): Record<string, unknown> | undefined => {
+  if (accountType !== 'apikey' || !formCaps.value.allowModelWhitelistAutoSync) {
+    return extra
+  }
+  const defaultEnabled = globalModelAutoSyncSettings.value?.default_enabled !== false
+  if (modelAutoSyncEnabled.value === defaultEnabled && modelAutoSyncIntervalHours.value === null) {
+    return extra
+  }
+  const nextExtra: Record<string, unknown> = extra ? { ...extra } : {}
+  if (modelAutoSyncIntervalHours.value === null) {
+    nextExtra.model_whitelist_auto_sync = {
+      enabled: modelAutoSyncEnabled.value,
+      use_global_default_interval: true,
+      mode: 'whitelist'
+    }
+  } else {
+    nextExtra.model_whitelist_auto_sync = {
+      enabled: modelAutoSyncEnabled.value,
+      interval_hours: Math.max(1, Math.min(720, Math.trunc(modelAutoSyncIntervalHours.value))),
+      mode: 'whitelist'
+    }
+  }
+  return nextExtra
 }
 
 const handleSubmit = async () => {
@@ -3981,7 +4173,10 @@ const handleSubmit = async () => {
   form.credentials = credentials
   const extra = buildAnthropicExtra(buildOpenAIExtra())
   const billingExtraResult = applyOptionalUpstreamBillingExtra(
-    applyAPIKeyQuotaExtra(withUpstreamRequestIdHeader(extra), form.type),
+    applyOptionalModelAutoSyncExtra(
+      applyAPIKeyQuotaExtra(withUpstreamRequestIdHeader(extra), form.type),
+      form.type
+    ),
     form.platform,
     form.type
   )
@@ -4082,6 +4277,7 @@ const createAccountAndFinish = async (
   // Inject quota limits for apikey/bedrock accounts
   let finalExtra = withUpstreamRequestIdHeader(extra)
   finalExtra = applyAPIKeyQuotaExtra(finalExtra, type)
+  finalExtra = applyOptionalModelAutoSyncExtra(finalExtra, type)
   const billingExtraResult = applyOptionalUpstreamBillingExtra(finalExtra, platform, type)
   if (!billingExtraResult.ok) {
     return
@@ -5343,6 +5539,12 @@ watch(
 watch(createFormRef, (el) => { if (el) nextTick(refreshWizardSteps) })
 watch(
   () => props.show,
-  (open) => { if (open) wizardStep.value = 0 }
+  (open) => {
+    if (open) {
+      wizardStep.value = 0
+      void hydrateGlobalCreateDefaults()
+    }
+  },
+  { immediate: true }
 )
 </script>

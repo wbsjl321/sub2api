@@ -4,7 +4,7 @@
       <template #actions>
         <AdminPageHeader :title="t('admin.accounts.title')" :description="t('admin.accounts.description')">
           <template #actions>
-            <UButton icon="i-lucide-plus" :label="t('admin.accounts.createAccount')" v-on="createAccountModal.prefetchHandlers" @click="showCreate = true" />
+            <UButton icon="i-kubai-plus" :label="t('admin.accounts.createAccount')" v-on="createAccountModal.prefetchHandlers" @click="showCreate = true" />
           </template>
         </AdminPageHeader>
       </template>
@@ -32,32 +32,23 @@
               @refresh="handleManualRefresh"
             >
               <template #after>
-                <!-- Auto refresh -->
-                <UDropdownMenu
-                  v-model:open="showAutoRefreshDropdown"
-                  :items="autoRefreshMenuItems"
-                  :content="{ align: 'end' }"
-                  :ui="{ content: 'w-56' }"
-                >
-                  <UButton
-                    color="neutral"
-                    :variant="autoRefreshEnabled ? 'soft' : 'outline'"
-                    icon="i-lucide-timer"
-                    :square="!autoRefreshEnabled"
-                    :title="t('admin.accounts.autoRefresh')"
-                    :aria-label="t('admin.accounts.autoRefresh')"
-                  >
-                    <span v-if="autoRefreshEnabled" class="tabular-nums">
-                      {{ t('admin.accounts.autoRefreshCountdown', { seconds: autoRefreshCountdown }) }}
-                    </span>
-                  </UButton>
-                </UDropdownMenu>
+                <!-- Auto refresh (isolated child so 1s countdown ticks never re-render AccountsView) -->
+                <AccountAutoRefreshButton
+                  :open="showAutoRefreshDropdown"
+                  :enabled="autoRefreshEnabled"
+                  :interval-seconds="autoRefreshIntervalSeconds"
+                  :intervals="autoRefreshIntervals"
+                  :get-countdown="getAutoRefreshCountdown"
+                  @update:open="showAutoRefreshDropdown = $event"
+                  @update:enabled="setAutoRefreshEnabled"
+                  @update:interval="setAutoRefreshInterval"
+                />
 
                 <!-- Group by upstream view toggle (#942) -->
                 <UButton
                   :color="groupByUpstream ? 'primary' : 'neutral'"
                   :variant="groupByUpstream ? 'soft' : 'outline'"
-                  icon="i-lucide-folder-tree"
+                  icon="i-kubai-folders"
                   class="max-md:px-2"
                   :title="t('admin.accounts.upstreamGrouping.toggleHint')"
                   :aria-label="t('admin.accounts.upstreamGrouping.toggle')"
@@ -78,7 +69,7 @@
                   <UButton
                     color="neutral"
                     variant="outline"
-                    icon="i-lucide-settings-2"
+                    icon="i-kubai-settings"
                     class="max-md:px-2"
                     :title="t('admin.accounts.viewColumns')"
                     :aria-label="t('admin.accounts.viewColumns')"
@@ -98,7 +89,7 @@
                   <UButton
                     color="neutral"
                     variant="outline"
-                    icon="i-lucide-ellipsis"
+                    icon="i-kubai-more-horizontal"
                     square
                     :title="t('admin.accounts.moreActions')"
                     :aria-label="t('admin.accounts.moreActions')"
@@ -117,7 +108,7 @@
           v-if="hasPendingListSync"
           color="warning"
           variant="subtle"
-          icon="i-lucide-refresh-ccw"
+          icon="i-kubai-rotate-ccw"
           orientation="horizontal"
           class="mt-2"
           :description="t('admin.accounts.listPendingSyncHint')"
@@ -153,8 +144,8 @@
           default-sort-order="asc"
           :sort-storage-key="ACCOUNT_SORT_STORAGE_KEY"
           :estimate-row-height="156"
-          :overscan="5"
-          :virtualize-threshold="embedded ? 1000 : 20"
+          :overscan="4"
+          :virtualize-threshold="embedded ? 30 : 12"
         >
           <template #header-select>
             <UCheckbox
@@ -177,14 +168,14 @@
           <template #cell-name="{ row, value }">
             <div class="flex min-w-0 max-w-[168px] flex-col">
               <HelpTooltip
-                v-if="accountHomepageUrl(row)"
-                :content="accountHomepageUrl(row)"
+                v-if="getAccountRowMeta(row).homepageUrl"
+                :content="getAccountRowMeta(row).homepageUrl"
                 width-class="w-max max-w-sm wrap-anywhere"
                 class="ml-0! min-w-0 max-w-[168px] self-start"
               >
                 <template #trigger>
                   <a
-                    :href="accountHomepageUrl(row)"
+                    :href="getAccountRowMeta(row).homepageUrl"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="inline-flex min-w-0 max-w-[168px] items-center gap-1 overflow-hidden border-b border-dotted border-accented/60 font-medium text-highlighted transition-colors hover:border-primary/70 hover:text-primary"
@@ -195,13 +186,13 @@
               </HelpTooltip>
               <span v-else class="truncate font-medium text-highlighted" :title="value">{{ value }}</span>
               <span
-                v-if="accountDisplayEmail(row) || hiddenColumns.has('id')"
+                v-if="getAccountRowMeta(row).displayEmail || hiddenColumns.has('id')"
                 class="max-w-[168px] truncate text-xs text-muted"
-                :title="accountDisplayEmail(row) + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')"
+                :title="getAccountRowMeta(row).emailTitle"
               >
                 <span v-if="hiddenColumns.has('id')" class="font-mono">#{{ row.id }}</span>
-                <template v-if="hiddenColumns.has('id') && accountDisplayEmail(row)"> · </template>
-                {{ accountDisplayEmail(row) }}
+                <template v-if="hiddenColumns.has('id') && getAccountRowMeta(row).displayEmail"> · </template>
+                {{ getAccountRowMeta(row).displayEmail }}
               </span>
             </div>
           </template>
@@ -212,48 +203,48 @@
           <template #cell-platform_type="{ row }">
             <div class="flex min-w-0 flex-col items-start gap-1">
               <PlatformTypeBadge :platform="row.platform" :type="row.type"
-                :auth-mode="getOpenAIAuthMode(row)"
-                :plan-type="getAccountPlanType(row)"
+                :auth-mode="getAccountRowMeta(row).openAIAuthMode"
+                :plan-type="getAccountRowMeta(row).planType"
                 :privacy-mode="row.extra?.privacy_mode || row.parent_privacy_mode"
                 :subscription-expires-at="row.credentials?.subscription_expires_at || row.parent_subscription_expires_at" />
               <div
-                v-if="upstreamKindOf(row) || getAntigravityTierLabel(row) || getVendorFingerprintBadge(row) || getZeroOutputPolicyBadge(row)"
+                v-if="getAccountRowMeta(row).hasPlatformSubBadges"
                 class="flex flex-wrap items-center gap-1"
               >
-                <UpstreamKindBadge v-if="upstreamKindOf(row)" :kind="upstreamKindOf(row)!" />
+                <UpstreamKindBadge v-if="getAccountRowMeta(row).upstreamKind" :kind="getAccountRowMeta(row).upstreamKind!" />
                 <UBadge
-                  v-if="getAntigravityTierLabel(row)"
-                  :color="getAntigravityTierColor(row)"
+                  v-if="getAccountRowMeta(row).antigravityTierLabel"
+                  :color="getAccountRowMeta(row).antigravityTierColor"
                   variant="subtle"
                   size="sm"
                   class="h-[22px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-4"
                 >
-                  {{ getAntigravityTierLabel(row) }}
+                  {{ getAccountRowMeta(row).antigravityTierLabel }}
                 </UBadge>
                 <span
-                  v-if="getVendorFingerprintBadge(row)"
+                  v-if="getAccountRowMeta(row).vendorFingerprintBadge"
                   data-testid="account-vendor-fingerprint-badge"
                   class="inline-flex h-[22px] items-center whitespace-nowrap rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[10px] font-medium leading-4 text-toned ring-1 ring-inset ring-default"
                   :title="t('admin.accounts.zeroOutputBilling.vendorFingerprintLabel')"
                 >
-                  {{ getVendorFingerprintBadge(row) }}
+                  {{ getAccountRowMeta(row).vendorFingerprintBadge }}
                 </span>
                 <span
-                  v-if="getZeroOutputPolicyBadge(row)"
+                  v-if="getAccountRowMeta(row).zeroOutputPolicyBadge"
                   data-testid="account-zero-output-policy-badge"
-                  :class="['inline-flex h-[22px] items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-4 ring-1 ring-inset', getZeroOutputPolicyBadge(row)!.className]"
+                  :class="['inline-flex h-[22px] items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-4 ring-1 ring-inset', getAccountRowMeta(row).zeroOutputPolicyBadge!.className]"
                   :title="t('admin.accounts.zeroOutputBilling.policyLabel')"
                 >
-                  {{ getZeroOutputPolicyBadge(row)!.label }}
+                  {{ getAccountRowMeta(row).zeroOutputPolicyBadge!.label }}
                 </span>
               </div>
               <div
-                v-if="getOpenAICompactMeta(row)"
-                :class="['inline-flex items-center gap-1.5 pl-0.5 text-[11px] font-medium leading-4', getOpenAICompactMeta(row)?.className]"
-                :title="getOpenAICompactTitle(row)"
+                v-if="getAccountRowMeta(row).openAICompactMeta"
+                :class="['inline-flex items-center gap-1.5 pl-0.5 text-[11px] font-medium leading-4', getAccountRowMeta(row).openAICompactMeta!.className]"
+                :title="getAccountRowMeta(row).openAICompactTitle"
               >
-                <span :class="['size-1.5 shrink-0 rounded-full', getOpenAICompactMeta(row)?.dotClass]" />
-                <span class="whitespace-nowrap">{{ getOpenAICompactMeta(row)?.label }}</span>
+                <span :class="['size-1.5 shrink-0 rounded-full', getAccountRowMeta(row).openAICompactMeta!.dotClass]" />
+                <span class="whitespace-nowrap">{{ getAccountRowMeta(row).openAICompactMeta!.label }}</span>
               </div>
             </div>
           </template>
@@ -274,11 +265,11 @@
                 @update:model-value="handleToggleSchedulable(row)"
               />
               <UBadge
-                v-if="isManualSchedulingOff(row)"
+                v-if="getAccountRowMeta(row).manualSchedulingOff"
                 color="warning"
                 variant="subtle"
                 size="sm"
-                icon="i-lucide-hand"
+                icon="i-kubai-hand"
                 class="cursor-help"
                 data-testid="schedulable-manual-off"
                 :title="t('admin.accounts.schedulableManualOffHint')"
@@ -287,15 +278,15 @@
                 {{ t('admin.accounts.schedulableManualOff') }}
               </UBadge>
               <UBadge
-                v-if="getRateGuardPause(row)"
+                v-if="getAccountRowMeta(row).rateGuardPauseHint"
                 color="error"
                 variant="subtle"
                 size="sm"
-                icon="i-lucide-shield-alert"
+                icon="i-kubai-shield-alert"
                 class="cursor-help"
                 data-testid="schedulable-rate-guard-pause"
-                :title="formatRateGuardPauseHint(getRateGuardPause(row)!)"
-                :aria-label="formatRateGuardPauseHint(getRateGuardPause(row)!)"
+                :title="getAccountRowMeta(row).rateGuardPauseHint!"
+                :aria-label="getAccountRowMeta(row).rateGuardPauseHint!"
               >
                 {{ t('admin.accounts.schedulableRateGuardPause') }}
               </UBadge>
@@ -322,7 +313,7 @@
             />
           </template>
           <template #cell-groups="{ row }">
-            <AccountGroupsCell :groups="accountGroupsForRow(row)" :max-display="3" />
+            <AccountGroupsCell :groups="getAccountRowMeta(row).groups" :max-display="3" />
           </template>
           <template #header-cache_rate>
             <div class="flex min-w-[116px] items-center gap-1 whitespace-nowrap">
@@ -382,11 +373,11 @@
               </div>
               <span v-else class="text-sm text-dimmed">-</span>
               <div v-if="row.proxy && row.proxy.expires_at" class="flex items-center gap-1.5 text-xs">
-                <span class="text-muted">{{ formatDateTime(row.proxy.expires_at) }}</span>
-                <UBadge v-if="proxyExpiryColor(row.proxy) !== 'neutral'" :color="proxyExpiryColor(row.proxy)" variant="subtle" size="sm">
-                  {{ proxyExpiryText(row.proxy) }}
+                <span class="text-muted">{{ getAccountRowMeta(row).proxyExpiresAtFormatted }}</span>
+                <UBadge v-if="getAccountRowMeta(row).proxyExpiryColor && getAccountRowMeta(row).proxyExpiryColor !== 'neutral'" :color="getAccountRowMeta(row).proxyExpiryColor!" variant="subtle" size="sm">
+                  {{ getAccountRowMeta(row).proxyExpiryText }}
                 </UBadge>
-                <span v-else class="text-muted">{{ proxyExpiryText(row.proxy) }}</span>
+                <span v-else class="text-muted">{{ getAccountRowMeta(row).proxyExpiryText }}</span>
               </div>
               <div v-if="row.proxy_fallback_origin_id" class="flex items-center gap-1">
                 <UBadge color="warning" variant="subtle" size="sm" :title="t('admin.accounts.fallbackActiveTip', { origin: row.proxy_fallback_origin_name })">
@@ -398,7 +389,7 @@
           </template>
           <template #cell-rate_multiplier="{ row }">
             <span class="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-xs font-medium tabular-nums text-highlighted">
-              <span>{{ formatMultiplier(row.rate_multiplier ?? 1) }}x</span>
+              <span>{{ getAccountRowMeta(row).rateMultiplierFormatted }}x</span>
               <span
                 v-if="row.extra?.upstream_billing_rate_sync_enabled === true"
                 class="inline-flex cursor-help items-center justify-center rounded bg-emerald-500/12 p-0.5 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
@@ -406,7 +397,7 @@
                 :title="t('admin.accounts.upstreamBilling.syncedRateTooltip')"
                 data-testid="account-rate-sync-indicator"
               >
-                <UIcon name="i-lucide-link" class="size-3" />
+                <UIcon name="i-kubai-link" class="size-3" />
               </span>
             </span>
           </template>
@@ -457,18 +448,18 @@
             </div>
           </template>
           <template #cell-scheduler_score="{ row }">
-            <div v-if="getSchedulerScoreRows(row).length" class="flex min-w-28 flex-col gap-0.5 font-mono text-xs leading-4">
+            <div v-if="getAccountRowMeta(row).schedulerScoreRows.length" class="flex min-w-28 flex-col gap-0.5 font-mono text-xs leading-4">
               <div
-                v-for="score in getSchedulerScoreRows(row)"
-                :key="String(score.group_id)"
+                v-for="score in getAccountRowMeta(row).schedulerScoreRows"
+                :key="score.key"
                 class="flex items-center gap-1 whitespace-nowrap text-default"
-                :title="`${formatSchedulerScoreGroup(score)} / ${formatSchedulerScore(score.base_score)} / ${formatStickySchedulerScore(score)}`"
+                :title="score.title"
               >
-                <span class="max-w-19 truncate text-muted">{{ formatSchedulerScoreGroup(score) }}</span>
+                <span class="max-w-19 truncate text-muted">{{ score.groupLabel }}</span>
                 <span class="text-dimmed">/</span>
-                <span>{{ formatSchedulerScore(score.base_score) }}</span>
+                <span>{{ score.baseLabel }}</span>
                 <span class="text-dimmed">/</span>
-                <span class="text-highlighted">{{ formatStickySchedulerScore(score) }}</span>
+                <span class="text-highlighted">{{ score.stickyLabel }}</span>
               </div>
             </div>
             <span v-else class="text-sm text-dimmed">-</span>
@@ -476,14 +467,14 @@
           <template #cell-last_used_at="{ value }">
             <span class="whitespace-nowrap text-xs tabular-nums text-muted">{{ formatRelativeTime(value) }}</span>
           </template>
-          <template #cell-created_at="{ value }">
-            <span class="whitespace-nowrap text-xs tabular-nums text-muted">{{ formatDateTime(value) }}</span>
+          <template #cell-created_at="{ row, value }">
+            <span class="whitespace-nowrap text-xs tabular-nums text-muted">{{ row ? getAccountRowMeta(row).createdAtFormatted : formatDateTime(value) }}</span>
           </template>
           <template #cell-expires_at="{ row, value }">
             <div class="flex flex-col items-start gap-1">
-              <span class="whitespace-nowrap text-xs tabular-nums text-muted">{{ formatExpiresAt(value) }}</span>
-              <div v-if="isExpired(value) || (row.auto_pause_on_expired && value)" class="flex items-center gap-1">
-                <UBadge v-if="isExpired(value)" color="warning" variant="subtle" size="sm" class="h-[22px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-4">
+              <span class="whitespace-nowrap text-xs tabular-nums text-muted">{{ row ? getAccountRowMeta(row).expiresAtFormatted : formatExpiresAt(value) }}</span>
+              <div v-if="(row ? getAccountRowMeta(row).expired : isExpired(value)) || (row.auto_pause_on_expired && value)" class="flex items-center gap-1">
+                <UBadge v-if="row ? getAccountRowMeta(row).expired : isExpired(value)" color="warning" variant="subtle" size="sm" class="h-[22px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-4">
                   {{ t('admin.accounts.expired') }}
                 </UBadge>
                 <UBadge v-if="row.auto_pause_on_expired && value" color="neutral" variant="subtle" size="sm" class="h-[22px] whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-4">
@@ -519,7 +510,7 @@
               data-testid="accounts-subsite-self-operated-hint"
             >
               <div class="inline-flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <UIcon name="i-lucide-network" class="size-5" aria-hidden="true" />
+                <UIcon name="i-kubai-network" class="size-5" aria-hidden="true" />
               </div>
               <div class="space-y-1">
                 <p class="text-sm font-semibold text-highlighted">
@@ -539,7 +530,7 @@
                 size="sm"
                 color="primary"
                 variant="soft"
-                icon="i-lucide-arrow-right"
+                icon="i-kubai-arrow-right"
                 trailing
                 :label="t('admin.accounts.subsiteSelfOperatedHint.action')"
                 data-testid="accounts-go-subsite-self-operated"
@@ -547,7 +538,7 @@
               />
             </div>
             <div v-else class="flex flex-col items-center gap-2">
-              <UIcon name="i-lucide-inbox" class="size-8 text-dimmed" />
+              <UIcon name="i-kubai-inbox" class="size-8 text-dimmed" />
               <p class="text-sm text-muted">{{ t('empty.noData') }}</p>
             </div>
           </template>
@@ -558,7 +549,7 @@
           <div class="accounts-upstream-groups" data-test="accounts-upstream-groups">
             <div class="accounts-upstream-toolbar" data-test="upstream-group-toolbar">
               <div class="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted">
-                <UIcon name="i-lucide-layers" class="size-4 shrink-0 text-primary" />
+                <UIcon name="i-kubai-layers" class="size-4 shrink-0 text-primary" />
                 <span class="min-w-0 wrap-anywhere">
                   <template v-if="activeUpstreamHostFilter">
                     {{ t('admin.accounts.upstreamGrouping.filteredScopeSummary', { host: activeUpstreamHostFilterLabel, total: pagination.total }) }}
@@ -592,7 +583,7 @@
                     <template #selected="{ option }">
                       <span v-if="option" class="flex min-w-0 items-center gap-1.5">
                         <UIcon
-                          :name="option.isDefault ? 'i-lucide-cloud' : 'i-lucide-globe'"
+                          :name="option.isDefault ? 'i-kubai-cloud' : 'i-kubai-globe'"
                           class="size-3.5 shrink-0 text-primary"
                           aria-hidden="true"
                         />
@@ -611,7 +602,7 @@
                         </span>
                       </span>
                       <span v-else class="flex min-w-0 items-center gap-1.5 text-dimmed">
-                        <UIcon name="i-lucide-search" class="size-3.5 shrink-0" aria-hidden="true" />
+                        <UIcon name="i-kubai-search" class="size-3.5 shrink-0" aria-hidden="true" />
                         <span class="min-w-0 truncate text-xs">
                           {{ t('admin.accounts.upstreamGrouping.locatePlaceholder') }}
                         </span>
@@ -621,7 +612,7 @@
                       <div v-if="option" class="flex w-full min-w-0 items-center justify-between gap-2">
                         <div class="flex min-w-0 flex-1 items-center gap-1.5">
                           <UIcon
-                            :name="option.isDefault ? 'i-lucide-cloud' : 'i-lucide-globe'"
+                            :name="option.isDefault ? 'i-kubai-cloud' : 'i-kubai-globe'"
                             :class="['size-3.5 shrink-0', selected ? 'text-primary' : 'text-muted']"
                             aria-hidden="true"
                           />
@@ -640,7 +631,7 @@
                           <span class="rounded-md bg-elevated px-1.5 py-0.5 font-mono text-[11px] leading-4 tabular-nums text-muted">
                             {{ t('admin.accounts.upstreamGrouping.accountCount', { count: option.accountCount ?? 0 }) }}
                           </span>
-                          <UIcon v-if="selected" name="i-lucide-check" class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                          <UIcon v-if="selected" name="i-kubai-check" class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                         </div>
                       </div>
                     </template>
@@ -652,7 +643,7 @@
                     color="primary"
                     variant="soft"
                     size="xs"
-                    icon="i-lucide-x"
+                    icon="i-kubai-x"
                     class="rounded-xl"
                     data-test="upstream-group-clear-filter"
                     :label="t('admin.accounts.upstreamGrouping.clearFilter')"
@@ -663,7 +654,7 @@
                     color="neutral"
                     variant="ghost"
                     size="xs"
-                    :icon="allUpstreamGroupsCollapsed ? 'i-lucide-chevrons-down-up' : 'i-lucide-chevrons-up-down'"
+                    :icon="allUpstreamGroupsCollapsed ? 'i-kubai-chevrons-down-up' : 'i-kubai-chevrons-up-down'"
                     class="rounded-xl"
                     data-test="upstream-group-collapse-all"
                     :label="allUpstreamGroupsCollapsed ? t('admin.accounts.upstreamGrouping.expandAll') : t('admin.accounts.upstreamGrouping.collapseAll')"
@@ -702,12 +693,12 @@
                     @click="toggleUpstreamGroupCollapse(group.key)"
                   >
                     <UIcon
-                      name="i-lucide-chevron-right"
+                      name="i-kubai-chevron-right"
                       class="size-4 shrink-0 text-muted transition-transform duration-150"
                       :class="{ 'rotate-90': !collapsedUpstreamGroups.has(group.key) }"
                     />
                     <UIcon
-                      :name="group.isDefault ? 'i-lucide-cloud' : 'i-lucide-globe'"
+                      :name="group.isDefault ? 'i-kubai-cloud' : 'i-kubai-globe'"
                       class="size-4 shrink-0 text-muted transition-colors group-hover:text-primary"
                     />
                     <span
@@ -729,7 +720,7 @@
                     :aria-label="`${t('admin.accounts.upstreamGrouping.openUpstream')}: ${group.host}`"
                     @click.stop
                   >
-                    <UIcon name="i-lucide-external-link" class="size-3.5" />
+                    <UIcon name="i-kubai-external-link" class="size-3.5" />
                   </a>
                 </div>
 
@@ -754,8 +745,8 @@
                       size="xs"
                       color="neutral"
                       variant="outline"
-                      icon="i-lucide-sliders-horizontal"
-                      trailing-icon="i-lucide-chevron-down"
+                      icon="i-kubai-sliders"
+                      trailing-icon="i-kubai-chevron-down"
                       class="rounded-xl"
                       data-test="upstream-group-batch-trigger"
                       :label="t('admin.accounts.upstreamGrouping.groupActions')"
@@ -766,7 +757,7 @@
                     size="xs"
                     :color="activeUpstreamHostFilter === group.key ? 'primary' : 'neutral'"
                     :variant="activeUpstreamHostFilter === group.key ? 'soft' : 'outline'"
-                    :icon="activeUpstreamHostFilter === group.key ? 'i-lucide-filter-x' : 'i-lucide-filter'"
+                    :icon="activeUpstreamHostFilter === group.key ? 'i-kubai-list-x' : 'i-kubai-filter'"
                     class="rounded-xl"
                     data-test="upstream-group-filter"
                     :label="activeUpstreamHostFilter === group.key ? t('admin.accounts.upstreamGrouping.clearFilter') : t('admin.accounts.upstreamGrouping.onlyThisUpstream')"
@@ -775,7 +766,11 @@
                 </div>
               </header>
 
-              <div v-if="!collapsedUpstreamGroups.has(group.key)" class="accounts-upstream-group-body">
+              <div
+                v-if="!collapsedUpstreamGroups.has(group.key)"
+                class="accounts-upstream-group-body"
+                :class="{ 'accounts-upstream-group-body--virtualized': group.accounts.length > 30 }"
+              >
                 <ReuseAccountTable :rows="group.accounts" :embedded="true" />
               </div>
             </section>
@@ -921,6 +916,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { defineAsyncModal, useIdleModalPrewarm } from '@/composables/useAsyncModal'
+import AccountAutoRefreshButton from '@/components/admin/account/AccountAutoRefreshButton.vue'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
@@ -1725,14 +1721,6 @@ const handleSelectCacheSummaryAccount = (accountId: number) => {
   handleImmediateSearch(`#${accountId}`)
 }
 
-const autoRefreshIntervalLabel = (sec: number) => {
-  if (sec === 5) return t('admin.accounts.refreshInterval5s')
-  if (sec === 10) return t('admin.accounts.refreshInterval10s')
-  if (sec === 15) return t('admin.accounts.refreshInterval15s')
-  if (sec === 30) return t('admin.accounts.refreshInterval30s')
-  return `${sec}s`
-}
-
 const formatSchedulerScore = (value: unknown): string => {
   const num = Number(value)
   if (!Number.isFinite(num)) return '-'
@@ -1846,8 +1834,11 @@ const setAutoRefreshEnabled = (enabled: boolean) => {
   }
 }
 
-const setAutoRefreshInterval = (seconds: (typeof autoRefreshIntervals)[number]) => {
-  autoRefreshIntervalSeconds.value = seconds
+const getAutoRefreshCountdown = () => autoRefreshCountdown.value
+
+const setAutoRefreshInterval = (seconds: number) => {
+  if (!autoRefreshIntervals.includes(seconds as (typeof autoRefreshIntervals)[number])) return
+  autoRefreshIntervalSeconds.value = seconds as (typeof autoRefreshIntervals)[number]
   saveAutoRefreshToStorage()
   if (autoRefreshEnabled.value) {
     autoRefreshCountdown.value = seconds
@@ -3034,40 +3025,24 @@ const toggleableColumns = computed(() =>
 // Toolbar menus: the same actions as before, as Nuxt UI dropdown items.
 // Toggles keep the menu open (the old popovers did too); actions close it.
 const keepMenuOpen = (event: Event) => event.preventDefault()
-const autoRefreshMenuItems = computed<DropdownMenuItem[][]>(() => [
-  [{
-    type: 'checkbox',
-    label: t('admin.accounts.enableAutoRefresh'),
-    checked: autoRefreshEnabled.value,
-    onUpdateChecked: () => setAutoRefreshEnabled(!autoRefreshEnabled.value),
-    onSelect: keepMenuOpen
-  }],
-  autoRefreshIntervals.map((sec) => ({
-    type: 'checkbox' as const,
-    label: autoRefreshIntervalLabel(sec),
-    checked: autoRefreshIntervalSeconds.value === sec,
-    onUpdateChecked: () => setAutoRefreshInterval(sec),
-    onSelect: keepMenuOpen
-  }))
-])
 const accountToolsMenuItems = computed<DropdownMenuItem[][]>(() => [
   [
     { type: 'label', label: t('admin.accounts.dataActions') },
-    { label: t('admin.accounts.syncFromCrs'), icon: 'i-lucide-refresh-cw', onSelect: openSyncFromCrs },
-    { label: t('admin.accounts.dataImport'), icon: 'i-lucide-upload', onSelect: openImportData },
-    { label: t('admin.accounts.upstreamOpsImport'), icon: 'i-lucide-inbox', onSelect: openUpstreamOpsImport },
+    { label: t('admin.accounts.syncFromCrs'), icon: 'i-kubai-rotate-cw', onSelect: openSyncFromCrs },
+    { label: t('admin.accounts.dataImport'), icon: 'i-kubai-upload', onSelect: openImportData },
+    { label: t('admin.accounts.upstreamOpsImport'), icon: 'i-kubai-inbox', onSelect: openUpstreamOpsImport },
     {
       label: selIds.value.length ? t('admin.accounts.dataExportSelected') : t('admin.accounts.dataExport'),
-      icon: 'i-lucide-download',
+      icon: 'i-kubai-download',
       slot: 'export',
       onSelect: openExportDataDialogFromMenu
     }
   ],
   [
     { type: 'label', label: t('admin.accounts.toolActions') },
-    { label: t('admin.errorPassthrough.title'), icon: 'i-lucide-shield', onSelect: openErrorPassthrough },
-    { label: t('admin.tlsFingerprintProfiles.title'), icon: 'i-lucide-lock', onSelect: openTLSFingerprintProfiles },
-    { label: t('admin.accounts.balanceAlert.title'), icon: 'i-lucide-bell', onSelect: openBalanceAlert }
+    { label: t('admin.errorPassthrough.title'), icon: 'i-kubai-shield', onSelect: openErrorPassthrough },
+    { label: t('admin.tlsFingerprintProfiles.title'), icon: 'i-kubai-lock', onSelect: openTLSFingerprintProfiles },
+    { label: t('admin.accounts.balanceAlert.title'), icon: 'i-kubai-bell', onSelect: openBalanceAlert }
   ]
 ])
 // "列显示" menu: one checkbox per optional column (persisted in localStorage).
@@ -3216,25 +3191,25 @@ const parseGroupFilterQuery = (query: Record<string, unknown> | undefined): stri
 }
 
 const accountStatusOptions = computed<SelectOption[]>(() => [
-  { value: '', label: t('admin.accounts.allStatus'), icon: 'i-lucide-layers' },
-  { value: 'anomalous', label: t('admin.accounts.statusFilters.anomalous'), icon: 'i-lucide-alert-octagon', iconClass: 'text-error' },
-  { value: 'active', label: t('admin.accounts.status.active'), icon: 'i-lucide-circle-check', iconClass: 'text-emerald-500' },
-  { value: 'inactive', label: t('admin.accounts.status.inactive'), icon: 'i-lucide-circle-slash' },
-  { value: 'error', label: t('admin.accounts.status.error'), icon: 'i-lucide-circle-alert', iconClass: 'text-error' },
-  { value: 'rate_limited', label: t('admin.accounts.status.rateLimited'), icon: 'i-lucide-gauge', iconClass: 'text-amber-500' },
-  { value: 'overloaded', label: t('admin.accounts.status.overloaded'), icon: 'i-lucide-flame', iconClass: 'text-error' },
-  { value: 'temp_unschedulable', label: t('admin.accounts.status.tempUnschedulable'), icon: 'i-lucide-circle-pause', iconClass: 'text-amber-500' },
-  { value: 'unschedulable', label: t('admin.accounts.status.unschedulable'), icon: 'i-lucide-ban', iconClass: 'text-error' },
-  { value: 'expired', label: t('admin.accounts.status.expired'), icon: 'i-lucide-calendar-x', iconClass: 'text-amber-500' },
-  { value: 'rate_sync_enabled', label: t('admin.accounts.statusFilters.rateSyncEnabled'), icon: 'i-lucide-link', iconClass: 'text-emerald-500' },
-  { value: 'rate_sync_anomaly', label: t('admin.accounts.statusFilters.rateSyncAnomaly'), icon: 'i-lucide-triangle-alert', iconClass: 'text-amber-500' },
-  { value: 'rate_probe_failed', label: t('admin.accounts.statusFilters.rateProbeFailed'), icon: 'i-lucide-wifi-off', iconClass: 'text-error' },
-  { value: 'probe_enabled', label: t('admin.accounts.statusFilters.probeEnabled'), icon: 'i-lucide-radar', iconClass: 'text-primary' },
-  { value: 'rate_guard_paused', label: t('admin.accounts.statusFilters.rateGuardPaused'), icon: 'i-lucide-shield-alert', iconClass: 'text-error' },
-  { value: 'balance_paused', label: t('admin.accounts.statusFilters.balancePaused'), icon: 'i-lucide-wallet', iconClass: 'text-error' },
-  { value: 'balance_alerting', label: t('admin.accounts.statusFilters.balanceAlerting'), icon: 'i-lucide-bell-ring', iconClass: 'text-amber-500' },
-  { value: 'quality_paused', label: t('admin.accounts.statusFilters.qualityPaused'), icon: 'i-lucide-shield-off', iconClass: 'text-amber-500' },
-  { value: 'pool_mode', label: t('admin.accounts.statusFilters.poolMode'), icon: 'i-lucide-layers', iconClass: 'text-info' },
+  { value: '', label: t('admin.accounts.allStatus'), icon: 'i-kubai-layers' },
+  { value: 'anomalous', label: t('admin.accounts.statusFilters.anomalous'), icon: 'i-kubai-octagon-alert', iconClass: 'text-error' },
+  { value: 'active', label: t('admin.accounts.status.active'), icon: 'i-kubai-circle-check', iconClass: 'text-emerald-500' },
+  { value: 'inactive', label: t('admin.accounts.status.inactive'), icon: 'i-kubai-circle-slash' },
+  { value: 'error', label: t('admin.accounts.status.error'), icon: 'i-kubai-circle-alert', iconClass: 'text-error' },
+  { value: 'rate_limited', label: t('admin.accounts.status.rateLimited'), icon: 'i-kubai-gauge', iconClass: 'text-amber-500' },
+  { value: 'overloaded', label: t('admin.accounts.status.overloaded'), icon: 'i-kubai-flame', iconClass: 'text-error' },
+  { value: 'temp_unschedulable', label: t('admin.accounts.status.tempUnschedulable'), icon: 'i-kubai-circle-pause', iconClass: 'text-amber-500' },
+  { value: 'unschedulable', label: t('admin.accounts.status.unschedulable'), icon: 'i-kubai-ban', iconClass: 'text-error' },
+  { value: 'expired', label: t('admin.accounts.status.expired'), icon: 'i-kubai-calendar-x', iconClass: 'text-amber-500' },
+  { value: 'rate_sync_enabled', label: t('admin.accounts.statusFilters.rateSyncEnabled'), icon: 'i-kubai-link', iconClass: 'text-emerald-500' },
+  { value: 'rate_sync_anomaly', label: t('admin.accounts.statusFilters.rateSyncAnomaly'), icon: 'i-kubai-triangle-alert', iconClass: 'text-amber-500' },
+  { value: 'rate_probe_failed', label: t('admin.accounts.statusFilters.rateProbeFailed'), icon: 'i-kubai-wifi-off', iconClass: 'text-error' },
+  { value: 'probe_enabled', label: t('admin.accounts.statusFilters.probeEnabled'), icon: 'i-kubai-radar', iconClass: 'text-primary' },
+  { value: 'rate_guard_paused', label: t('admin.accounts.statusFilters.rateGuardPaused'), icon: 'i-kubai-shield-alert', iconClass: 'text-error' },
+  { value: 'balance_paused', label: t('admin.accounts.statusFilters.balancePaused'), icon: 'i-kubai-wallet', iconClass: 'text-error' },
+  { value: 'balance_alerting', label: t('admin.accounts.statusFilters.balanceAlerting'), icon: 'i-kubai-bell-ring', iconClass: 'text-amber-500' },
+  { value: 'quality_paused', label: t('admin.accounts.statusFilters.qualityPaused'), icon: 'i-kubai-shield-off', iconClass: 'text-amber-500' },
+  { value: 'pool_mode', label: t('admin.accounts.statusFilters.poolMode'), icon: 'i-kubai-layers', iconClass: 'text-info' },
 ])
 
 const ALLOWED_ROUTE_STATUS_FILTERS = new Set([
@@ -3876,14 +3851,14 @@ const getUpstreamGroupActionItems = (group: UpstreamAccountGroup<AccountListItem
   [
     {
       label: t('admin.accounts.upstreamGrouping.enableAll'),
-      icon: 'i-lucide-circle-check',
+      icon: 'i-kubai-circle-check',
       onSelect: () => {
         void handleUpstreamGroupBatchAction(group, 'enable')
       }
     },
     {
       label: t('admin.accounts.upstreamGrouping.disableAll'),
-      icon: 'i-lucide-ban',
+      icon: 'i-kubai-ban',
       onSelect: () => {
         void handleUpstreamGroupBatchAction(group, 'disable')
       }
@@ -3892,14 +3867,14 @@ const getUpstreamGroupActionItems = (group: UpstreamAccountGroup<AccountListItem
   [
     {
       label: t('admin.accounts.upstreamGrouping.enableSchedulableAll'),
-      icon: 'i-lucide-play',
+      icon: 'i-kubai-play',
       onSelect: () => {
         void handleUpstreamGroupBatchAction(group, 'enable_schedulable')
       }
     },
     {
       label: t('admin.accounts.upstreamGrouping.disableSchedulableAll'),
-      icon: 'i-lucide-pause',
+      icon: 'i-kubai-pause',
       onSelect: () => {
         void handleUpstreamGroupBatchAction(group, 'disable_schedulable')
       }
@@ -4576,6 +4551,105 @@ const proxyExpiryText = (p: AccountProxy): string => {
   return params ? t(key, params) : t(key)
 }
 
+interface AccountSchedulerScoreDisplayRow {
+  key: string
+  groupLabel: string
+  baseLabel: string
+  stickyLabel: string
+  title: string
+}
+
+interface AccountRowViewMeta {
+  homepageUrl: string
+  displayEmail: string
+  emailTitle: string
+  openAIAuthMode: string | undefined
+  planType: string | undefined
+  upstreamKind: ReturnType<typeof upstreamKindOf>
+  antigravityTierLabel: string | null
+  antigravityTierColor: BadgeProps['color']
+  vendorFingerprintBadge: string
+  zeroOutputPolicyBadge: { label: string; className: string } | null
+  hasPlatformSubBadges: boolean
+  openAICompactMeta: { label: string; className: string; dotClass: string } | null
+  openAICompactTitle: string
+  manualSchedulingOff: boolean
+  rateGuardPauseHint: string | null
+  groups: AdminGroup[]
+  proxyExpiryColor: 'error' | 'warning' | 'neutral' | null
+  proxyExpiryText: string
+  proxyExpiresAtFormatted: string
+  rateMultiplierFormatted: string
+  schedulerScoreRows: AccountSchedulerScoreDisplayRow[]
+  createdAtFormatted: string
+  expiresAtFormatted: string
+  expired: boolean
+}
+
+const buildAccountRowMeta = (row: AccountListItem, nowMs: number): AccountRowViewMeta => {
+  const displayEmail = accountDisplayEmail(row)
+  const upstreamKind = upstreamKindOf(row as Account)
+  const antigravityTierLabel = getAntigravityTierLabel(row)
+  const vendorFingerprintBadge = getVendorFingerprintBadge(row)
+  const zeroOutputPolicyBadge = getZeroOutputPolicyBadge(row)
+  const openAICompactMeta = getOpenAICompactMeta(row)
+  const rateGuardPause = getRateGuardPause(row as Account)
+  const proxy = row.proxy
+  const scoreRows = getSchedulerScoreRows(row as Account).map((score) => {
+    const groupLabel = formatSchedulerScoreGroup(score)
+    const baseLabel = formatSchedulerScore(score.base_score)
+    const stickyLabel = formatStickySchedulerScore(score)
+    return {
+      key: String(score.group_id),
+      groupLabel,
+      baseLabel,
+      stickyLabel,
+      title: `${groupLabel} / ${baseLabel} / ${stickyLabel}`
+    }
+  })
+  const expiresAt = row.expires_at ?? null
+  return {
+    homepageUrl: accountHomepageUrl(row as Account),
+    displayEmail,
+    emailTitle: displayEmail + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : ''),
+    openAIAuthMode: getOpenAIAuthMode(row),
+    planType: getAccountPlanType(row),
+    upstreamKind,
+    antigravityTierLabel,
+    antigravityTierColor: antigravityTierLabel ? getAntigravityTierColor(row) : 'neutral',
+    vendorFingerprintBadge,
+    zeroOutputPolicyBadge,
+    hasPlatformSubBadges: Boolean(
+      upstreamKind || antigravityTierLabel || vendorFingerprintBadge || zeroOutputPolicyBadge
+    ),
+    openAICompactMeta,
+    openAICompactTitle: openAICompactMeta ? getOpenAICompactTitle(row) : '',
+    manualSchedulingOff: isManualSchedulingOff(row as Account),
+    rateGuardPauseHint: rateGuardPause ? formatRateGuardPauseHint(rateGuardPause) : null,
+    groups: accountGroupsForRow(row),
+    proxyExpiryColor: proxy && proxy.expires_at ? proxyExpiryColor(proxy) : null,
+    proxyExpiryText: proxy && proxy.expires_at ? proxyExpiryText(proxy) : '',
+    proxyExpiresAtFormatted: proxy && proxy.expires_at ? formatDateTime(proxy.expires_at) : '',
+    rateMultiplierFormatted: formatMultiplier(row.rate_multiplier ?? 1),
+    schedulerScoreRows: scoreRows,
+    createdAtFormatted: formatDateTime(row.created_at),
+    expiresAtFormatted: formatExpiresAt(expiresAt),
+    expired: Boolean(expiresAt && expiresAt * 1000 <= nowMs)
+  }
+}
+
+const accountRowMetaMap = computed(() => {
+  const nowMs = upstreamBillingNow.value
+  const map = new WeakMap<AccountListItem, AccountRowViewMeta>()
+  for (const row of accounts.value) {
+    map.set(toRaw(row), buildAccountRowMeta(row, nowMs))
+  }
+  return map
+})
+
+const getAccountRowMeta = (row: AccountListItem): AccountRowViewMeta =>
+  accountRowMetaMap.value.get(toRaw(row)) ?? buildAccountRowMeta(row, upstreamBillingNow.value)
+
 // 表格滚动时关闭行操作菜单（顶部工具菜单由 UDropdownMenu 自己定位和关闭）。
 const handleScroll = (event: Event) => {
   // Capturing window scroll also sees the table's own scroll container, which fires on
@@ -4851,6 +4925,8 @@ onUnmounted(() => {
   border-radius: 12px;
   border: 1px solid var(--ui-border);
   background: var(--ui-bg);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
 }
 
 .accounts-upstream-group-header {
@@ -4867,6 +4943,11 @@ onUnmounted(() => {
 .accounts-upstream-group-body {
   min-width: 0;
   overflow-x: auto;
+}
+
+.accounts-upstream-group-body--virtualized :deep([data-data-table]) {
+  max-height: min(68vh, 720px);
+  overflow-y: auto;
 }
 
 @media (max-width: 767px) {

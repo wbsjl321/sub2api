@@ -19,7 +19,7 @@
           <span class="min-w-0 text-xs font-medium text-muted">
             {{ t('admin.subsites.withdrawals.kpi.pending') }}
           </span>
-          <UIcon name="i-lucide-clock-3" class="size-4 shrink-0 text-warning" aria-hidden="true" />
+          <UIcon name="i-kubai-clock" class="size-4 shrink-0 text-warning" aria-hidden="true" />
         </div>
         <p
           :class="[
@@ -58,7 +58,7 @@
           <span class="min-w-0 text-xs font-medium text-muted">
             {{ t('admin.subsites.withdrawals.kpi.approved') }}
           </span>
-          <UIcon name="i-lucide-banknote-arrow-up" class="size-4 shrink-0 text-info" aria-hidden="true" />
+          <UIcon name="i-kubai-banknote" class="size-4 shrink-0 text-info" aria-hidden="true" />
         </div>
         <p
           :class="[
@@ -88,7 +88,7 @@
           <span class="min-w-0 text-xs font-medium text-muted">
             {{ t('admin.subsites.withdrawals.kpi.obligation') }}
           </span>
-          <UIcon name="i-lucide-wallet-cards" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <UIcon name="i-kubai-wallet-cards" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         </div>
         <p class="mt-2 break-words text-xl font-bold tracking-tight tabular-nums text-highlighted sm:text-2xl">
           {{ formatUsd(totalPendingObligation) }}
@@ -106,7 +106,7 @@
           <span class="min-w-0 text-xs font-medium text-muted">
             {{ t('admin.subsites.withdrawals.kpi.paidTotal') }}
           </span>
-          <UIcon name="i-lucide-badge-check" class="size-4 shrink-0 text-success" aria-hidden="true" />
+          <UIcon name="i-kubai-badge-verified" class="size-4 shrink-0 text-success" aria-hidden="true" />
         </div>
         <p class="mt-2 break-words text-xl font-bold tracking-tight tabular-nums text-success sm:text-2xl">
           {{ formatUsd(summary.paid_total_amount) }}
@@ -159,7 +159,7 @@
             size="xs"
             color="neutral"
             variant="outline"
-            icon="i-lucide-refresh-cw"
+            icon="i-kubai-rotate-cw"
             square
             class="justify-center"
             :disabled="loading"
@@ -239,7 +239,7 @@
             size="sm"
             color="neutral"
             variant="ghost"
-            icon="i-lucide-rotate-ccw"
+            icon="i-kubai-rotate-ccw"
             class="shrink-0 justify-center"
             :label="t('admin.subsites.withdrawals.filters.reset')"
             data-testid="admin-withdrawals-reset-filters"
@@ -271,7 +271,7 @@
                   @click.stop="copyText(row.request_no, `req-${row.id}`)"
                 >
                   <UIcon
-                    :name="copiedKey === `req-${row.id}` ? 'i-lucide-check' : 'i-lucide-copy'"
+                    :name="copiedKey === `req-${row.id}` ? 'i-kubai-check' : 'i-kubai-copy'"
                     :class="['size-3', copiedKey === `req-${row.id}` ? 'text-success' : '']"
                   />
                 </button>
@@ -299,7 +299,7 @@
                   color="error"
                   variant="subtle"
                   size="xs"
-                  icon="i-lucide-alert-octagon"
+                  icon="i-kubai-octagon-alert"
                   class="tabular-nums"
                   :data-testid="`admin-withdrawal-debt-badge-${row.id}`"
                 >
@@ -346,9 +346,20 @@
           <!-- Status -->
           <template #cell-status="{ row }">
             <div class="space-y-1">
-              <UBadge :color="withdrawalStatusColor(row.status)" variant="subtle" size="sm">
-                {{ statusLabel(row.status) }}
-              </UBadge>
+              <div class="flex flex-wrap items-center gap-1">
+                <UBadge :color="withdrawalStatusColor(row.status)" variant="subtle" size="sm">
+                  {{ statusLabel(row.status) }}
+                </UBadge>
+                <UBadge
+                  v-if="isAutoApprovedItem(row)"
+                  color="info"
+                  variant="outline"
+                  size="xs"
+                  :data-testid="`admin-withdrawal-auto-approved-tag-${row.id}`"
+                >
+                  {{ t('admin.subsites.withdrawals.modal.reviewedBySystemAuto') }}
+                </UBadge>
+              </div>
               <div v-if="row.status === 'paid' && row.paid_at" class="text-[11px] tabular-nums text-muted">
                 {{ formatPayoutDateTime(row.paid_at) }}
               </div>
@@ -369,7 +380,7 @@
                 size="xs"
                 :color="row.status === 'pending' ? 'primary' : 'info'"
                 :variant="row.status === 'pending' ? 'solid' : 'soft'"
-                icon="i-lucide-banknote-arrow-up"
+                icon="i-kubai-banknote"
                 :label="t('admin.subsites.withdrawals.actions.reviewAndPay')"
                 :data-testid="`admin-withdrawal-review-btn-${row.id}`"
                 @click="openReviewModal(row)"
@@ -379,7 +390,7 @@
                 size="xs"
                 color="neutral"
                 variant="outline"
-                icon="i-lucide-eye"
+                icon="i-kubai-eye"
                 :label="t('admin.subsites.withdrawals.actions.viewDetails')"
                 :data-testid="`admin-withdrawal-detail-btn-${row.id}`"
                 @click="openReviewModal(row)"
@@ -390,7 +401,7 @@
           <template #empty>
             <EmptyState
               v-if="hasActiveFilters"
-              icon="i-lucide-filter-x"
+              icon="i-kubai-list-x"
               :title="t('admin.subsites.withdrawals.filters.emptyFiltered')"
             >
               <template #action>
@@ -398,7 +409,7 @@
                   size="sm"
                   color="primary"
                   variant="soft"
-                  icon="i-lucide-rotate-ccw"
+                  icon="i-kubai-rotate-ccw"
                   :label="t('admin.subsites.withdrawals.filters.reset')"
                   @click="resetFilters"
                 />
@@ -406,7 +417,7 @@
             </EmptyState>
             <EmptyState
               v-else
-              icon="i-lucide-banknote-arrow-up"
+              icon="i-kubai-banknote"
               :title="t('admin.subsites.withdrawals.empty')"
             />
           </template>
@@ -461,13 +472,22 @@
                   @click="copyText(activeWithdrawal.request_no, 'modal-req-no')"
                 >
                   <UIcon
-                    :name="copiedKey === 'modal-req-no' ? 'i-lucide-check' : 'i-lucide-copy'"
+                    :name="copiedKey === 'modal-req-no' ? 'i-kubai-check' : 'i-kubai-copy'"
                     :class="['size-3', copiedKey === 'modal-req-no' ? 'text-success' : '']"
                   />
                   <span>{{ copiedKey === 'modal-req-no' ? t('admin.subsites.withdrawals.actions.copied') : t('common.copy') }}</span>
                 </button>
                 <UBadge :color="withdrawalStatusColor(activeWithdrawal.status)" variant="subtle" size="sm">
                   {{ statusLabel(activeWithdrawal.status) }}
+                </UBadge>
+                <UBadge
+                  v-if="isAutoApprovedItem(activeWithdrawal)"
+                  color="info"
+                  variant="outline"
+                  size="xs"
+                  data-testid="admin-withdrawal-modal-auto-approved-badge"
+                >
+                  {{ t('admin.subsites.withdrawals.modal.reviewedBySystemAuto') }}
                 </UBadge>
               </div>
               <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
@@ -511,7 +531,7 @@
           role="alert"
           color="error"
           variant="subtle"
-          icon="i-lucide-alert-octagon"
+          icon="i-kubai-octagon-alert"
           :title="t('admin.subsites.withdrawals.modal.debtWarningTitle', { amount: formatUsd(activeWithdrawal.owner_debt_balance) })"
           :description="
             isAffiliateItem(activeWithdrawal)
@@ -527,7 +547,7 @@
           <div class="space-y-3 rounded-2xl border border-default bg-default p-4 lg:col-span-5">
             <div class="flex flex-wrap items-center justify-between gap-1.5">
               <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-shield-check" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <UIcon name="i-kubai-shield-check" class="size-4 shrink-0 text-primary" aria-hidden="true" />
                 <span class="text-sm font-semibold text-highlighted">
                   {{ t('admin.subsites.withdrawals.modal.snapshotTitle') }}
                 </span>
@@ -542,7 +562,7 @@
               <UAlert
                 color="warning"
                 variant="subtle"
-                icon="i-lucide-triangle-alert"
+                icon="i-kubai-triangle-alert"
                 :title="t('admin.subsites.withdrawals.modal.usdtChainWarningTitle', { network: networkFullLabel(activeWithdrawal.snapshot_usdt_network) })"
                 :description="t('admin.subsites.withdrawals.modal.usdtChainWarningDesc')"
                 data-testid="admin-withdrawal-usdt-network-warning"
@@ -583,7 +603,7 @@
                   size="sm"
                   :color="copiedKey === 'modal-usdt-address' ? 'success' : 'primary'"
                   :variant="copiedKey === 'modal-usdt-address' ? 'soft' : 'solid'"
-                  :icon="copiedKey === 'modal-usdt-address' ? 'i-lucide-check' : 'i-lucide-copy'"
+                  :icon="copiedKey === 'modal-usdt-address' ? 'i-kubai-check' : 'i-kubai-copy'"
                   class="justify-center"
                   :label="copiedKey === 'modal-usdt-address'
                     ? t('admin.subsites.withdrawals.actions.copied')
@@ -622,13 +642,13 @@
                     class="flex size-44 flex-col items-center justify-center gap-2 rounded-xl bg-neutral-50 p-3 text-center"
                     data-testid="admin-withdrawal-qr-error"
                   >
-                    <UIcon name="i-lucide-image-off" class="size-6 text-error" />
+                    <UIcon name="i-kubai-image-off" class="size-6 text-error" />
                     <p class="text-xs text-neutral-600">{{ qrError }}</p>
                     <UButton
                       size="xs"
                       color="primary"
                       variant="soft"
-                      icon="i-lucide-refresh-cw"
+                      icon="i-kubai-rotate-cw"
                       :label="t('admin.subsites.withdrawals.actions.retryQr')"
                       data-testid="admin-withdrawal-qr-retry"
                       @click="() => activeWithdrawal && loadWithdrawalQr(activeWithdrawal)"
@@ -638,7 +658,7 @@
                     v-else
                     class="flex size-44 flex-col items-center justify-center gap-2 rounded-xl bg-neutral-50 p-3 text-center text-xs text-neutral-500"
                   >
-                    <UIcon name="i-lucide-qr-code" class="size-6 text-neutral-400" />
+                    <UIcon name="i-kubai-qr-code" class="size-6 text-neutral-400" />
                     <span>{{ t('admin.subsites.withdrawals.modal.alipayQrMissing') }}</span>
                   </div>
                 </div>
@@ -658,7 +678,7 @@
                       size="xs"
                       color="neutral"
                       variant="outline"
-                      :icon="isIosDevice ? 'i-lucide-share' : 'i-lucide-download'"
+                      :icon="isIosDevice ? 'i-kubai-share' : 'i-kubai-download'"
                       class="shrink-0"
                       :label="isIosDevice
                         ? t('admin.subsites.withdrawals.actions.saveQr')
@@ -682,7 +702,7 @@
                       @click="copyText(activeWithdrawal.snapshot_alipay_qr_sha256, 'modal-qr-sha')"
                     >
                       <UIcon
-                        :name="copiedKey === 'modal-qr-sha' ? 'i-lucide-check' : 'i-lucide-copy'"
+                        :name="copiedKey === 'modal-qr-sha' ? 'i-kubai-check' : 'i-kubai-copy'"
                         :class="['size-3', copiedKey === 'modal-qr-sha' ? 'text-success' : '']"
                       />
                       <span>{{ copiedKey === 'modal-qr-sha' ? t('admin.subsites.withdrawals.actions.copied') : t('admin.subsites.withdrawals.actions.copySha256') }}</span>
@@ -729,7 +749,7 @@
               v-if="isClaimedByAnotherAdmin"
               color="warning"
               variant="subtle"
-              icon="i-lucide-lock"
+              icon="i-kubai-lock"
               :title="t('admin.subsites.withdrawals.modal.claimedByOtherNotice', {
                 admin: activeWithdrawal.reviewed_by_email || `#${activeWithdrawal.reviewed_by}`
               })"
@@ -762,7 +782,7 @@
                   data-testid="admin-withdrawal-mode-pay"
                   @click="selectActionMode('pay')"
                 >
-                  <UIcon name="i-lucide-badge-check" :class="['size-4 shrink-0', actionMode === 'pay' ? 'text-success' : 'text-muted']" />
+                  <UIcon name="i-kubai-badge-verified" :class="['size-4 shrink-0', actionMode === 'pay' ? 'text-success' : 'text-muted']" />
                   <span class="text-xs font-semibold leading-snug">
                     {{ t('admin.subsites.withdrawals.modal.modePayApproved') }}
                   </span>
@@ -780,7 +800,7 @@
                   data-testid="admin-withdrawal-mode-approve-only"
                   @click="selectActionMode('approve_only')"
                 >
-                  <UIcon name="i-lucide-clock-check" :class="['size-4 shrink-0', actionMode === 'approve_only' ? 'text-primary' : 'text-muted']" />
+                  <UIcon name="i-kubai-clock-check" :class="['size-4 shrink-0', actionMode === 'approve_only' ? 'text-primary' : 'text-muted']" />
                   <span class="text-xs font-semibold leading-snug">
                     {{ t('admin.subsites.withdrawals.modal.modeApproveOnly') }}
                   </span>
@@ -798,7 +818,7 @@
                   data-testid="admin-withdrawal-mode-reject"
                   @click="selectActionMode('reject')"
                 >
-                  <UIcon name="i-lucide-x-circle" :class="['size-4 shrink-0', actionMode === 'reject' ? 'text-error' : 'text-muted']" />
+                  <UIcon name="i-kubai-circle-x" :class="['size-4 shrink-0', actionMode === 'reject' ? 'text-error' : 'text-muted']" />
                   <span class="text-xs font-semibold leading-snug">
                     {{ rejectModeLabel }}
                   </span>
@@ -810,7 +830,7 @@
                 v-if="actionMode === 'reject'"
                 color="error"
                 variant="subtle"
-                icon="i-lucide-rotate-ccw"
+                icon="i-kubai-rotate-ccw"
                 :title="rejectWarningText"
                 data-testid="admin-withdrawal-reject-warning"
               />
@@ -828,7 +848,7 @@
                   class="w-full"
                   :ui="{ base: 'font-mono placeholder:font-sans' }"
                   maxlength="200"
-                  icon="i-lucide-hash"
+                  icon="i-kubai-hash"
                   :placeholder="t('admin.subsites.withdrawals.modal.payoutReferencePlaceholder')"
                   data-testid="admin-withdrawal-payout-ref-input"
                 />
@@ -892,10 +912,13 @@
               </div>
 
               <dl class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                <div v-if="activeWithdrawal.reviewed_at || activeWithdrawal.reviewed_by">
+                <div v-if="activeWithdrawal.reviewed_at || activeWithdrawal.reviewed_by || activeWithdrawal.status === 'approved'">
                   <dt class="text-muted">{{ t('admin.subsites.withdrawals.modal.reviewedBy') }}</dt>
-                  <dd class="mt-0.5 font-medium text-highlighted wrap-anywhere">
-                    {{ activeWithdrawal.reviewed_by_email || (activeWithdrawal.reviewed_by ? `#${activeWithdrawal.reviewed_by}` : '—') }}
+                  <dd
+                    class="mt-0.5 font-medium text-highlighted wrap-anywhere"
+                    data-testid="admin-withdrawal-audit-reviewed-by"
+                  >
+                    {{ reviewedByDisplay }}
                   </dd>
                 </div>
                 <div v-if="activeWithdrawal.reviewed_at">
@@ -932,7 +955,7 @@
                     size="xs"
                     color="neutral"
                     variant="outline"
-                    :icon="copiedKey === 'audit-ref' ? 'i-lucide-check' : 'i-lucide-copy'"
+                    :icon="copiedKey === 'audit-ref' ? 'i-kubai-check' : 'i-kubai-copy'"
                     :label="copiedKey === 'audit-ref'
                       ? t('admin.subsites.withdrawals.actions.copied')
                       : t('admin.subsites.withdrawals.actions.copyReference')"
@@ -995,10 +1018,12 @@ import { useAuthStore } from '@/stores/auth'
 import { isIOSLike, writeClipboardText } from '@/composables/useClipboard'
 import { isStepUpCancelled } from '@/utils/stepUpErrors'
 import {
+  extractPayoutErrorCode,
   extractPayoutErrorMessage,
   formatExactUsd,
   formatPayoutDateTime,
   formatUsd,
+  normalizePayoutErrorCode,
   type UiBadgeColor,
 } from '@/utils/payoutFormat'
 import {
@@ -1212,10 +1237,30 @@ const canActOnActive = computed(() => {
 const showAuditTrail = computed(() => {
   const target = activeWithdrawal.value
   if (!target) return false
-  if (target.status === 'paid' || target.status === 'rejected' || target.status === 'cancelled') {
+  if (
+    target.status === 'paid' ||
+    target.status === 'rejected' ||
+    target.status === 'cancelled' ||
+    target.status === 'approved'
+  ) {
     return true
   }
   return Boolean(target.reviewed_at || target.admin_note || target.payout_reference)
+})
+
+function isAutoApprovedItem(row: AdminWithdrawalItem | null | undefined): boolean {
+  return Boolean(row && row.status === 'approved' && row.reviewed_by == null)
+}
+
+const reviewedByDisplay = computed(() => {
+  const target = activeWithdrawal.value
+  if (!target) return '—'
+  if (target.reviewed_by_email) return target.reviewed_by_email
+  if (target.reviewed_by != null && target.reviewed_by > 0) return `#${target.reviewed_by}`
+  if (target.status === 'approved' || target.reviewed_at) {
+    return t('admin.subsites.withdrawals.modal.reviewedBySystemAuto')
+  }
+  return '—'
 })
 
 const modalTitle = computed(() => {
@@ -1245,11 +1290,17 @@ const rejectWarningText = computed(() =>
 )
 
 const actionModeDescription = computed(() => {
-  const affiliate = isAffiliateItem(activeWithdrawal.value)
+  const target = activeWithdrawal.value
+  const affiliate = isAffiliateItem(target)
   if (actionMode.value === 'approve_only') {
     return affiliate
       ? t('admin.subsites.withdrawals.modal.modeApproveOnlyDescAffiliate')
       : t('admin.subsites.withdrawals.modal.modeApproveOnlyDesc')
+  }
+  if (target && target.reviewed_by == null) {
+    return affiliate
+      ? t('admin.subsites.withdrawals.modal.modePayAutoApprovedDescAffiliate')
+      : t('admin.subsites.withdrawals.modal.modePayAutoApprovedDesc')
   }
   return affiliate
     ? t('admin.subsites.withdrawals.modal.modePayApprovedDescAffiliate')
@@ -1263,9 +1314,9 @@ const submitButtonColor = computed<'success' | 'primary' | 'error'>(() => {
 })
 
 const submitButtonIcon = computed(() => {
-  if (actionMode.value === 'reject') return 'i-lucide-ban'
-  if (actionMode.value === 'approve_only') return 'i-lucide-check'
-  return 'i-lucide-badge-check'
+  if (actionMode.value === 'reject') return 'i-kubai-ban'
+  if (actionMode.value === 'approve_only') return 'i-kubai-check'
+  return 'i-kubai-badge-verified'
 })
 
 const submitButtonLabel = computed(() => {
@@ -1604,7 +1655,12 @@ async function handleSubmitAction() {
     await loadWithdrawals()
   } catch (error) {
     if (isStepUpCancelled(error)) return
-    appStore.showError(extractPayoutErrorMessage(error, t('common.unknownError'), t))
+    const normalizedCode = normalizePayoutErrorCode(extractPayoutErrorCode(error))
+    if (normalizedCode === 'WITHDRAWAL_DEBT_EXISTS' && (actionMode.value === 'pay' || actionMode.value === 'approve_only')) {
+      appStore.showError(t('admin.subsites.withdrawals.modal.debtBlockedError'))
+    } else {
+      appStore.showError(extractPayoutErrorMessage(error, t('common.unknownError'), t))
+    }
     if (actionMode.value === 'pay' || actionMode.value === 'approve_only') {
       void loadWithdrawals()
     }

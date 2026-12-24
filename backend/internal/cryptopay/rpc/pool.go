@@ -30,6 +30,7 @@ type Pool struct {
 	client       *http.Client
 	verification *verificationPolicy
 	health       *endpointHealthTracker
+	chainProofs  *chainProofCache
 	// autoBatch enables transparent JSON-RPC 2.0 batching in scanner verification
 	// paths. Enabled by default on production NewPool; NewPoolWithHTTPClient
 	// test fixtures opt in via SetAutoBatch(true) so single-object mock servers
@@ -85,11 +86,13 @@ func (p *Pool) AutoBatchEnabled() bool {
 // In-flight work cannot combine an automatic list with a newer manual policy.
 func (p *Pool) Snapshot() *Pool {
 	health := p.healthTracker() // before the read lock: it takes the write lock
+	proofs := p.chainProofCache()
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	snapshot := NewPoolWithHTTPClient(strings.Join(p.endpoints, ","), p.client)
 	snapshot.verification = p.verification
 	snapshot.health = health
+	snapshot.chainProofs = proofs
 	snapshot.chainID.Store(p.chainID.Load())
 	snapshot.autoBatch.Store(p.autoBatch.Load())
 	return snapshot
@@ -99,16 +102,19 @@ func (p *Pool) Snapshot() *Pool {
 // original transport, including public-address validation and DNS pinning.
 func (p *Pool) WithEndpoints(endpoints string) *Pool {
 	health := p.healthTracker()
+	proofs := p.chainProofCache()
 	p.mu.RLock()
 	policy := p.verification
 	p.mu.RUnlock()
 	snapshot := NewPoolWithHTTPClient(endpoints, p.client)
 	snapshot.verification = policy // immutable policy, including for single-node verification
-	// One health record per endpoint for the life of the worker. Every scan pass
-	// derives its own pool; with a tracker per derived pool a node that just said
-	// "daily limit reached" was forgotten at the next pass (five seconds later)
-	// and asked again, and so were the span limits the pool had learned.
+	// One health record and chain-proof cache per endpoint for the life of the
+	// worker. Every scan pass derives its own pool; with a tracker per derived
+	// pool a node that just proved its chain or said "daily limit reached" was
+	// forgotten at the next pass (five seconds later) and asked again, and so
+	// were the span limits the pool had learned.
 	snapshot.health = health
+	snapshot.chainProofs = proofs
 	snapshot.chainID.Store(p.chainID.Load())
 	snapshot.autoBatch.Store(p.autoBatch.Load())
 	return snapshot
@@ -426,6 +432,24 @@ func (p *Pool) healthTracker() *endpointHealthTracker {
 	return p.health
 }
 
+// chainProofCache lazily initialises the pool-scoped eth_chainId proof cache so
+// derived snapshots share proofs for the life of one pool lineage while
+// independent pools stay isolated.
+func (p *Pool) chainProofCache() *chainProofCache {
+	p.mu.RLock()
+	cache := p.chainProofs
+	p.mu.RUnlock()
+	if cache != nil {
+		return cache
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.chainProofs == nil {
+		p.chainProofs = newChainProofCache()
+	}
+	return p.chainProofs
+}
+
 // Call runs one JSON-RPC method, rotating endpoints on transport, RPC, or
 // response-contract failure. A successful HTTP exchange alone does not prove
 // that the endpoint supplied usable data for the requested method.
@@ -461,9 +485,24 @@ func (p *Pool) CallEndpoint(ctx context.Context, method string, params any) (jso
 	// lastHardErr is the last failure that is not a range/topic rejection: an outage,
 	// a rate limit, a quota. It is what the caller must see when the call fails, so
 	// a node's "range too wide" can never mask the real reason nobody answered.
-	var lastErr, lastHardErr error
+	var lastErr, lastHardErr, alreadyKnownErr error
 	sawRangeLimit := false
 	sawTopicLimit := false
+	readOnly := isReadOnlyMethod(method)
+	attempts := 0
+	sawNonDefiniteRejection := false
+	wrapWriteErr := func(err error) error {
+		if readOnly {
+			return err
+		}
+		if alreadyKnownErr != nil {
+			return alreadyKnownErr
+		}
+		if sawNonDefiniteRejection || attempts == 0 {
+			return &AmbiguousError{Err: err}
+		}
+		return err
+	}
 	for round := 0; round < maxCallRounds; round++ {
 		candidates, splitLimit, splitTopicLimit, splitReason, splitRequired := health.candidatesForCallFiltered(endpoints, method, span, hasSpan, topicCount, hasTopics)
 		if splitRequired {
@@ -473,10 +512,21 @@ func (p *Pool) CallEndpoint(ctx context.Context, method string, params any) (jso
 			return nil, "", fmt.Errorf("all rpc endpoints failed: %w", rangeLimitFailure(splitLimit))
 		}
 		if len(candidates) == 0 {
-			return nil, "", fmt.Errorf("all rpc endpoints failed: %w", health.cooldownFailure(endpoints))
+			return nil, "", fmt.Errorf("all rpc endpoints failed: %w", wrapWriteErr(health.cooldownFailure(endpoints)))
 		}
 		ordered := health.orderByLatency(candidates, p.next.Add(1)-1)
 		recordFailure := func(endpoint string, err error) {
+			attempts++
+			if !readOnly {
+				if IsAlreadyKnown(err) {
+					if alreadyKnownErr == nil {
+						alreadyKnownErr = err
+					}
+					sawNonDefiniteRejection = true
+				} else if !IsRejectedKnown(err) {
+					sawNonDefiniteRejection = true
+				}
+			}
 			health.fail(endpoint, err)
 			health.noteMethodFailure(endpoint, method, err)
 			switch {
@@ -509,7 +559,7 @@ func (p *Pool) CallEndpoint(ctx context.Context, method string, params any) (jso
 				recordFailure(f.endpoint, f.err)
 			}
 			if ctx.Err() != nil {
-				return nil, "", fmt.Errorf("all rpc endpoints failed: %w", lastErr)
+				return nil, "", fmt.Errorf("all rpc endpoints failed: %w", wrapWriteErr(lastErr))
 			}
 			// If only primary failed before hedge launched, fall through starting at ordered[1].
 			// If both primary and secondary failed during the race, continue at ordered[2].
@@ -537,7 +587,7 @@ func (p *Pool) CallEndpoint(ctx context.Context, method string, params any) (jso
 			}
 			recordFailure(endpoint, err)
 			if ctx.Err() != nil {
-				return nil, "", fmt.Errorf("all rpc endpoints failed: %w", lastErr)
+				return nil, "", fmt.Errorf("all rpc endpoints failed: %w", wrapWriteErr(lastErr))
 			}
 		}
 		if !isRetryableWithoutResponse(lastErr) || round == maxCallRounds-1 {
@@ -546,6 +596,16 @@ func (p *Pool) CallEndpoint(ctx context.Context, method string, params any) (jso
 		if err := sleepWithContext(ctx, callRetryDelay(round)); err != nil {
 			break
 		}
+	}
+	if !readOnly {
+		if alreadyKnownErr != nil {
+			return nil, "", fmt.Errorf("all rpc endpoints failed: %w", alreadyKnownErr)
+		}
+		finalErr := lastErr
+		if lastHardErr != nil {
+			finalErr = lastHardErr
+		}
+		return nil, "", fmt.Errorf("all rpc endpoints failed: %w", wrapWriteErr(finalErr))
 	}
 	switch {
 	case lastHardErr != nil:

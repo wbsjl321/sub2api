@@ -188,6 +188,7 @@ func ProvideOpenAIGatewayService(
 	balancePreauthorization *BalancePreauthorizationService,
 	subsiteService *SubsiteService,
 	teamRepo TeamRepository,
+	videoStageStore OpenAIVideoStageStore,
 ) *OpenAIGatewayService {
 	svc := NewOpenAIGatewayService(
 		accountRepo,
@@ -215,6 +216,10 @@ func ProvideOpenAIGatewayService(
 	)
 	svc.SetBalancePreauthorizationService(balancePreauthorization)
 	svc.SetSubsiteService(subsiteService)
+	svc.SetVideoStageStore(videoStageStore)
+	if expander := NewLocalFFmpegVideoBridgeExpander(cfg, videoStageStore); expander != nil {
+		svc.SetVideoBridgeExpander(expander)
+	}
 	if rec, ok := any(teamRepo).(TeamUsageDailyRecorder); ok {
 		svc.SetTeamUsageDailyRecorder(rec)
 	}

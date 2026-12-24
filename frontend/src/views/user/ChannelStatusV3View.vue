@@ -20,7 +20,7 @@
               color="warning"
               variant="subtle"
               size="sm"
-              icon="i-lucide-triangle-alert"
+              icon="i-kubai-triangle-alert"
               class="shrink-0"
               :title="t('channelMonitorV3.partialCoverage')"
               :aria-label="t('channelMonitorV3.partialCoverage')"
@@ -34,7 +34,7 @@
             color="neutral"
             variant="outline"
             size="sm"
-            icon="i-lucide-activity"
+            icon="i-kubai-activity"
             class="shrink-0 whitespace-nowrap sm:h-8"
             data-testid="channel-status-vendor-btn"
             :title="t('vendorStatus.buttonTitle')"
@@ -65,7 +65,7 @@
             size="sm"
             square
             class="shrink-0 justify-center sm:h-8 sm:w-8"
-            icon="i-lucide-refresh-cw"
+            icon="i-kubai-rotate-cw"
             :ui="{ leadingIcon: refreshing ? 'animate-spin motion-reduce:animate-none' : '' }"
             :disabled="loading || refreshing"
             :title="t('common.refresh')"
@@ -80,7 +80,7 @@
           <button v-for="option in ranges" :key="option.value" type="button" :aria-pressed="filter.range === option.value" @click="setRange(option.value)">{{ option.label }}</button>
         </div>
         <span class="text-xs text-muted">{{ t('channelMonitorV3.description') }}</span>
-        <span v-if="snapshot" class="ml-auto text-xs font-medium tabular-nums text-muted">{{ t('channelMonitorV3.summary', { success: formatPercent(1 - (latestSnapshotMetrics?.error_rate ?? 0)), cache: formatPercent(latestSnapshotMetrics?.cache_rate ?? 0) }) }}</span>
+        <span v-if="snapshot" class="ml-auto text-xs font-medium tabular-nums text-muted">{{ t('channelMonitorV3.summary', { success: summarySuccessText, cache: summaryCacheText }) }}</span>
       </section>
 
       <div
@@ -94,7 +94,7 @@
           color="neutral"
           variant="subtle"
           size="xs"
-          icon="i-lucide-refresh-cw"
+          icon="i-kubai-rotate-cw"
           :label="t('channelMonitorV3.watchSubscriptionsRetry')"
           @click="loadWatchSubscriptions()"
         />
@@ -199,7 +199,7 @@ import {
   isViewCacheGenerationCurrent,
   setViewCache,
 } from '@/utils/viewCache'
-import { formatMonitorPercent } from '@/features/channel-monitor-v2/monitorFormat'
+import { formatMonitorPercent, metricHasCacheSamples } from '@/features/channel-monitor-v2/monitorFormat'
 import { buildChannelStatusLayout, channelStatusLayoutBlockKey } from '@/features/channel-monitor-v2/channelStatusLayout'
 import type { GroupSignalSource } from '@/utils/groupRateSignals'
 
@@ -299,6 +299,16 @@ const latestSnapshotMetrics = computed(() => {
     .filter(point => point.bucket_start && point.metrics)
     .sort((a, b) => Date.parse(a.bucket_start) - Date.parse(b.bucket_start))
   return trend.at(-1)?.metrics ?? snapshot.value?.metrics
+})
+const summarySuccessText = computed(() => {
+  const m = latestSnapshotMetrics.value
+  if (!m || m.has_samples === false) return '-'
+  return formatPercent(1 - (m.error_rate ?? 0))
+})
+const summaryCacheText = computed(() => {
+  const m = latestSnapshotMetrics.value
+  if (!m || m.has_samples === false || !metricHasCacheSamples(m)) return '-'
+  return formatPercent(m.cache_rate ?? 0)
 })
 
 function formatPercent(value: number) { return formatMonitorPercent(value, locale.value || 'zh-CN') }

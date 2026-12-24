@@ -9,7 +9,7 @@
               v-if="loadedSnapshot.shared_address?.enabled"
               color="primary"
               variant="subtle"
-              icon="i-lucide-layers"
+              icon="i-kubai-layers"
               data-testid="crypto-header-shared-badge"
             >
               {{ t('admin.crypto.sharedAddress.headerBadge') }}
@@ -36,7 +36,7 @@
         @segment-action="onOverviewSegmentAction"
       />
 
-      <CryptoWalletSecurityPanel ref="walletSecurityPanel" v-show="!routed || section === 'overview'" class="crypto-view__security" @change="updateWalletSecurityState" @recovered="onWalletSecurityRecovered" />
+      <CryptoWalletSecurityPanel ref="walletSecurityPanel" v-show="!routed || section === 'overview'" class="crypto-view__security" :enabled-chains="loadedSnapshot?.chains" @change="updateWalletSecurityState" @recovered="onWalletSecurityRecovered" />
       <SignerShardsPanel
         ref="signerShardsPanel"
         v-show="!routed || section === 'overview'"
@@ -48,7 +48,7 @@
       />
 
       <UCollapsible v-show="!routed || section === 'overview'" class="crypto-view__notifications" :unmount-on-hide="false">
-        <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down" class="-mx-2.5 group" :ui="{ trailingIcon: 'transition-transform group-data-[state=open]:rotate-180' }">
+        <UButton color="neutral" variant="ghost" trailing-icon="i-kubai-chevron-down" class="-mx-2.5 group" :ui="{ trailingIcon: 'transition-transform group-data-[state=open]:rotate-180' }">
           <span class="font-medium text-highlighted">{{ t('admin.crypto.walletNotificationSettings') }}</span>
           <span class="text-muted">{{ t('admin.crypto.walletNotificationOptional') }}</span>
         </UButton>
@@ -68,19 +68,19 @@
           <UButton
             color="neutral"
             variant="outline"
-            icon="i-lucide-wallet"
+            icon="i-kubai-wallet"
             :to="sectionTo('addresses')"
             data-testid="overview-view-addresses"
           >{{ t('admin.crypto.overview.viewAddresses') }}</UButton>
           <UButton
-            icon="i-lucide-arrow-up-from-line"
+            icon="i-kubai-arrow-up-from-line"
             :to="overviewSweepTarget"
             data-testid="overview-run-sweep"
           >{{ t('admin.crypto.sweepRun') }}</UButton>
         </div>
       </div>
 
-      <UAlert v-if="operationIntentError" role="alert" class="crypto-view__intent-error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="operationIntentError" />
+      <UAlert v-if="operationIntentError" role="alert" class="crypto-view__intent-error" color="error" variant="subtle" icon="i-kubai-circle-alert" :title="operationIntentError" />
 
       <UTabs
         v-show="!routed || section !== 'overview'"
@@ -116,7 +116,7 @@
               role="status"
               color="neutral"
               variant="subtle"
-              icon="i-lucide-circle-alert"
+              icon="i-kubai-circle-alert"
               :title="configError || t('admin.crypto.configLoadFailed')"
               :actions="[{ label: t('common.refresh'), color: 'neutral', variant: 'outline', onClick: () => { void loadConfig() } }]"
             />
@@ -145,7 +145,7 @@
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  :icon="allConfigSectionsOpen ? 'i-lucide-chevrons-down-up' : 'i-lucide-chevrons-up-down'"
+                  :icon="allConfigSectionsOpen ? 'i-kubai-chevrons-down-up' : 'i-kubai-chevrons-up-down'"
                   data-testid="crypto-config-toggle-all"
                   @click="toggleAllConfigSections"
                 >
@@ -156,7 +156,7 @@
               <!-- 1. 收款模式与总开关（默认展开） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.channel"
-                icon="i-lucide-toggle-right"
+                icon="i-kubai-toggle"
                 :title="t('admin.crypto.configSections.channelTitle')"
                 :description="t('admin.crypto.groupChannelDesc')"
                 :badges="sectionBadges.channel"
@@ -204,7 +204,7 @@
               <!-- 2. 管理员共享地址收款配置（默认展开） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.sharedAddress"
-                icon="i-lucide-layers"
+                icon="i-kubai-layers"
                 :title="t('admin.crypto.sharedAddress.title')"
                 :description="t('admin.crypto.sharedAddress.description')"
                 :badges="sectionBadges.sharedAddress"
@@ -224,7 +224,7 @@
               <!-- 3. 汇率与入账限额（默认展开） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.creditRate"
-                icon="i-lucide-percent"
+                icon="i-kubai-percent"
                 :title="t('admin.crypto.configSections.creditRateTitle')"
                 :description="t('admin.crypto.groupCreditRateDesc')"
                 :badges="sectionBadges.creditRate"
@@ -268,21 +268,37 @@
                       class="w-full sm:w-40"
                     />
                   </UFormField>
-                  <UFormField
-                    v-else
-                    :label="t('admin.crypto.okxC2cPriceUrl')"
-                    :description="t('admin.crypto.okxC2cPriceUrlHint')"
-                    class="flex max-sm:flex-col justify-between items-start gap-4 min-w-0 max-w-full"
-                    :ui="{ root: 'min-w-0 max-w-full', wrapper: 'min-w-0 max-w-full', container: 'w-full min-w-0 max-w-full sm:w-80 sm:shrink-0' }"
-                  >
-                    <UInput
-                      v-model="config.okx_c2c_price_url"
-                      data-testid="crypto-okx-c2c-url"
-                      type="url"
-                      placeholder="https://www.okx.com/v3/c2c/tradingOrders/books?quoteCurrency=cny&baseCurrency=usdt&side=sell"
-                      class="w-full min-w-0 max-w-full"
-                    />
-                  </UFormField>
+                  <template v-else>
+                    <UFormField
+                      :label="t('admin.crypto.binanceC2cPriceUrl')"
+                      :description="t('admin.crypto.binanceC2cPriceUrlHint')"
+                      class="flex max-sm:flex-col justify-between items-start gap-4 min-w-0 max-w-full"
+                      :ui="{ root: 'min-w-0 max-w-full', wrapper: 'min-w-0 max-w-full', container: 'w-full min-w-0 max-w-full sm:w-80 sm:shrink-0' }"
+                    >
+                      <UInput
+                        v-model="config.binance_c2c_price_url"
+                        data-testid="crypto-binance-c2c-url"
+                        type="url"
+                        placeholder="https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
+                        class="w-full min-w-0 max-w-full"
+                      />
+                    </UFormField>
+                    <USeparator />
+                    <UFormField
+                      :label="t('admin.crypto.okxC2cPriceUrl')"
+                      :description="t('admin.crypto.okxC2cPriceUrlHint')"
+                      class="flex max-sm:flex-col justify-between items-start gap-4 min-w-0 max-w-full"
+                      :ui="{ root: 'min-w-0 max-w-full', wrapper: 'min-w-0 max-w-full', container: 'w-full min-w-0 max-w-full sm:w-80 sm:shrink-0' }"
+                    >
+                      <UInput
+                        v-model="config.okx_c2c_price_url"
+                        data-testid="crypto-okx-c2c-url"
+                        type="url"
+                        placeholder="https://www.okx.com/v3/c2c/tradingOrders/books?quoteCurrency=cny&baseCurrency=usdt&side=sell"
+                        class="w-full min-w-0 max-w-full"
+                      />
+                    </UFormField>
+                  </template>
                   <USeparator />
                   <UFormField
                     :label="t('admin.crypto.creditBonusPercent')"
@@ -339,7 +355,7 @@
                           color="primary"
                           variant="subtle"
                           size="xs"
-                          icon="i-lucide-sliders-horizontal"
+                          icon="i-kubai-sliders"
                         >
                           {{ t('admin.crypto.creditRateSourceCustom') }}
                         </UBadge>
@@ -348,7 +364,7 @@
                           :color="creditRatePreview?.cached ? 'success' : 'primary'"
                           variant="subtle"
                           size="xs"
-                          :icon="creditRatePreview?.cached ? 'i-lucide-database' : 'i-lucide-sparkles'"
+                          :icon="creditRatePreview?.cached ? 'i-kubai-database' : 'i-kubai-sparkles'"
                         >
                           {{ creditRatePreview?.cached ? t('admin.crypto.creditRateSourceOkxCached') : t('admin.crypto.creditRateSourceOkxFresh') }}
                         </UBadge>
@@ -357,7 +373,7 @@
                           color="success"
                           variant="subtle"
                           size="xs"
-                          icon="i-lucide-gift"
+                          icon="i-kubai-gift"
                           data-testid="crypto-credit-rate-bonus-badge"
                         >
                           {{ t('admin.crypto.creditRateBonusBadge', { percent: formatBonusPercent(effectiveCreditBonusPercent) }) }}
@@ -377,7 +393,7 @@
                         color="neutral"
                         variant="outline"
                         size="xs"
-                        icon="i-lucide-refresh-cw"
+                        icon="i-kubai-rotate-cw"
                         data-testid="crypto-credit-rate-refresh"
                         :loading="loadingCreditRate"
                         :disabled="loadingCreditRate"
@@ -412,6 +428,13 @@
                           data-testid="crypto-credit-rate-bonus-breakdown"
                         >
                           {{ okxBonusBreakdownText }}
+                        </p>
+                        <p
+                          v-if="exchangeBreakdownText"
+                          class="text-xs tabular-nums text-toned"
+                          data-testid="crypto-credit-rate-exchange-breakdown"
+                        >
+                          {{ exchangeBreakdownText }}
                         </p>
                         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                           <span v-if="creditRatePreview?.sample_count">
@@ -475,7 +498,7 @@
               <!-- 4. 助记词与钱包解锁（默认折叠，unmount-on-hide=false 保全全部现有 DOM & 测试） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.wallet"
-                icon="i-lucide-key-round"
+                icon="i-kubai-key-round"
                 :title="t('admin.crypto.walletLockTitle')"
                 :description="t('admin.crypto.walletLockDesc')"
                 :badges="sectionBadges.wallet"
@@ -489,7 +512,7 @@
                       <UButton color="neutral" variant="outline" size="sm" :disabled="loadingWallet" @click="loadWalletStatus">{{ t('common.refresh') }}</UButton>
                     </div>
                   </UFormField>
-                  <UAlert v-if="walletCanDerive && !walletReady" role="status" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.crypto.walletNotReady')" />
+                  <UAlert v-if="walletCanDerive && !walletReady" role="status" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.crypto.walletNotReady')" />
                   <template v-if="!walletConfigured">
                     <USeparator />
                     <!-- Empty state: numbered setup steps instead of a wall of
@@ -503,7 +526,7 @@
                         </li>
                       </ol>
                     </div>
-                    <UAlert color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.crypto.walletInitWarning')" />
+                    <UAlert color="error" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.crypto.walletInitWarning')" />
                     <UFormField :label="t('admin.crypto.depositMnemonic')" :description="t('admin.crypto.depositMnemonicImpact')">
                       <UInput id="crypto-deposit-mnemonic" v-model="depositMnemonic" type="password" autocomplete="off" spellcheck="false" class="mt-2 w-full" />
                     </UFormField>
@@ -530,7 +553,7 @@
               <CryptoConfigSection
                 v-model:open="configSectionOpen.rpc"
                 section-id="crypto-rpc-settings"
-                icon="i-lucide-radio-tower"
+                icon="i-kubai-radio-tower"
                 :title="t('admin.crypto.groupRpc')"
                 :description="t('admin.crypto.groupRpcDesc')"
                 :badges="sectionBadges.rpc"
@@ -555,7 +578,7 @@
                       {{ loadingPrivateRPC ? t('common.loading') : t('admin.crypto.rpcManage') }}
                     </UButton>
                   </div>
-                  <UAlert v-if="rpcError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="rpcError" />
+                  <UAlert v-if="rpcError" role="alert" color="error" variant="subtle" icon="i-kubai-circle-alert" :title="rpcError" />
 
                   <!-- Per-chain endpoint list: add / test / remove, and pull candidates from the public chainlist registry. -->
                   <template v-if="rpcUnlocked">
@@ -565,11 +588,11 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                           <span class="font-mono text-sm font-medium text-highlighted">{{ chain }}</span>
                           <div class="flex flex-wrap gap-1.5">
-                            <UButton v-if="chain !== 'solana'" color="neutral" variant="outline" size="xs" icon="i-lucide-radio-tower" :disabled="fetchingCandidates === chain" @click="autoFillRPC(chain)">
+                            <UButton v-if="chain !== 'solana'" color="neutral" variant="outline" size="xs" icon="i-kubai-radio-tower" :disabled="fetchingCandidates === chain" @click="autoFillRPC(chain)">
                               {{ fetchingCandidates === chain ? t('admin.crypto.rpcFetching') : t('admin.crypto.rpcFetch') }}
                             </UButton>
-                            <UButton color="neutral" variant="outline" size="xs" icon="i-lucide-plus" @click="addRPCRow(chain)">{{ t('admin.crypto.rpcAdd') }}</UButton>
-                            <UButton color="neutral" variant="outline" size="xs" icon="i-lucide-play" :disabled="testingChain === chain" @click="testAllEndpoints(chain)">
+                            <UButton color="neutral" variant="outline" size="xs" icon="i-kubai-plus" @click="addRPCRow(chain)">{{ t('admin.crypto.rpcAdd') }}</UButton>
+                            <UButton color="neutral" variant="outline" size="xs" icon="i-kubai-play" :disabled="testingChain === chain" @click="testAllEndpoints(chain)">
                               {{ testingChain === chain ? t('common.loading') : t('admin.crypto.rpcTestAll') }}
                             </UButton>
                           </div>
@@ -601,7 +624,7 @@
               <!-- 6. Gas 钱包与自动补气（默认折叠） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.gas"
-                icon="i-lucide-fuel"
+                icon="i-kubai-fuel"
                 :title="t('admin.crypto.configSections.gasTitle')"
                 :description="t('admin.crypto.configSections.gasDesc')"
                 :badges="sectionBadges.gas"
@@ -626,7 +649,7 @@
               <!-- 7. 自动归集策略（默认折叠） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.sweep"
-                icon="i-lucide-arrow-up-from-line"
+                icon="i-kubai-arrow-up-from-line"
                 :title="t('admin.crypto.groupSweep')"
                 :description="t('admin.crypto.groupSweepDesc')"
                 :badges="sectionBadges.sweep"
@@ -744,7 +767,7 @@
               <!-- 8. 扫链性能与健康诊断（默认折叠，保留 crypto-scan-tuning-section / toggle 与 crypto-health） -->
               <CryptoConfigSection
                 v-model:open="configSectionOpen.scanHealth"
-                icon="i-lucide-gauge"
+                icon="i-kubai-gauge"
                 :title="t('admin.crypto.scanTuning.title')"
                 :description="t('admin.crypto.scanTuning.subtitle')"
                 :badges="sectionBadges.scanHealth"
@@ -983,7 +1006,7 @@
                           color="primary"
                           variant="soft"
                           size="sm"
-                          icon="i-lucide-plus"
+                          icon="i-kubai-plus"
                           class="w-fit"
                           data-testid="crypto-pool-topup"
                           :loading="toppingUpPool"
@@ -1066,17 +1089,17 @@
               <UInput
                 v-model.number="addressUserId"
                 type="number"
-                icon="i-lucide-search"
+                icon="i-kubai-search"
                 class="max-w-sm"
                 :placeholder="t('admin.crypto.userId')"
                 @keyup.enter="applyAddressFilter"
               />
               <div class="flex flex-wrap items-center gap-1.5">
                 <USelect :model-value="addressFamily || ALL" :items="familyItems" class="min-w-32" :aria-label="t('admin.crypto.family')" @update:model-value="setAddressFamily" />
-                <UButton color="neutral" variant="outline" icon="i-lucide-search" @click="applyAddressFilter">{{ t('common.search') }}</UButton>
-                <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="loadingAddresses" @click="loadAddresses">{{ t('common.refresh') }}</UButton>
+                <UButton color="neutral" variant="outline" icon="i-kubai-search" @click="applyAddressFilter">{{ t('common.search') }}</UButton>
+                <UButton color="neutral" variant="outline" icon="i-kubai-rotate-cw" :disabled="loadingAddresses" @click="loadAddresses">{{ t('common.refresh') }}</UButton>
                 <UDropdownMenu :items="columnMenu('address')" :content="{ align: 'end' }">
-                  <UButton color="neutral" variant="outline" trailing-icon="i-lucide-settings-2">{{ t('admin.crypto.columns') }}</UButton>
+                  <UButton color="neutral" variant="outline" trailing-icon="i-kubai-settings">{{ t('admin.crypto.columns') }}</UButton>
                 </UDropdownMenu>
               </div>
             </div>
@@ -1096,14 +1119,14 @@
                   size="sm"
                   class="-mx-2.5"
                   :class="addressSortBy === col ? 'text-highlighted' : ''"
-                  :trailing-icon="addressSortBy !== col ? 'i-lucide-arrow-up-down' : addressSortDir === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'"
+                  :trailing-icon="addressSortBy !== col ? 'i-kubai-arrow-up-down' : addressSortDir === 'asc' ? 'i-kubai-arrow-up' : 'i-kubai-arrow-down'"
                   @click="sortAddresses(col)"
                 >{{ addressColumnLabel(col) }}</UButton>
               </template>
               <template #address-cell="{ row }">
                 <UButton color="neutral" variant="link" size="sm" class="px-0 font-mono" :title="row.original.address" @click="copyAddress(row.original.address)">
                   {{ short(row.original.address) }}
-                  <UIcon :name="copiedAddress === row.original.address ? 'i-lucide-check' : 'i-lucide-copy'" class="size-3.5 text-dimmed" />
+                  <UIcon :name="copiedAddress === row.original.address ? 'i-kubai-check' : 'i-kubai-copy'" class="size-3.5 text-dimmed" />
                 </UButton>
               </template>
               <template #credited_total-cell="{ row }">{{ fmtAmount(row.original.credited_total) }}</template>
@@ -1118,27 +1141,24 @@
                     color="neutral"
                     variant="ghost"
                     size="xs"
-                    icon="i-lucide-key-round"
+                    icon="i-kubai-key-round"
                     :data-export-address="row.original.id"
                     @click="privateKeyAddress = { ...row.original }"
                   >{{ t('admin.crypto.privateKeyExportAction') }}</UButton>
-                  <UButton :color="row.original.status === 'active' ? 'error' : 'neutral'" variant="ghost" size="xs" @click="toggleAddress(row.original)">
-                    {{ row.original.status === 'active' ? t('admin.crypto.disable') : t('admin.crypto.enable') }}
+                  <UButton :color="row.original.status === 'active' || row.original.status === 'legacy' ? 'error' : 'neutral'" variant="ghost" size="xs" @click="toggleAddress(row.original)">
+                    {{ row.original.status === 'active' || row.original.status === 'legacy' ? t('admin.crypto.disable') : row.original.has_active_sibling ? t('admin.crypto.restoreLegacy') : t('admin.crypto.enable') }}
                   </UButton>
                 </div>
               </template>
             </UTable>
 
-            <div class="crypto-view__pager flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
-              <span class="text-sm text-muted">{{ t('admin.crypto.pageSummary', { page: addressPage, pages: addressTotalPages, total: addressTotal }) }}</span>
-              <UPagination
-                v-if="addressTotalPages > 1"
-                :page="addressPage"
-                :total="addressTotal"
-                :items-per-page="addressPageSize"
-                @update:page="gotoAddressPage"
-              />
-            </div>
+            <Pagination
+              :page="addressPage"
+              :total="addressTotal"
+              :page-size="addressPageSize"
+              :show-page-size-selector="false"
+              @update:page="gotoAddressPage"
+            />
           </div>
         </template>
 
@@ -1146,13 +1166,13 @@
         <template #sweep>
           <div id="crypto-panel-sweep" class="crypto-view__panel flex flex-col gap-4 sm:gap-6">
             <div class="crypto-view__filters flex flex-wrap items-center justify-end gap-1.5">
-              <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="loadSweepRecords">{{ t('common.refresh') }}</UButton>
-              <UButton color="neutral" variant="outline" icon="i-lucide-list-checks" @click="loadSweepPlan">{{ t('admin.crypto.loadPlan') }}</UButton>
-              <UButton color="neutral" variant="outline" icon="i-lucide-flask-conical" :disabled="sweeping" @click="doSweep(true)">{{ t('admin.crypto.sweepDryRun') }}</UButton>
+              <UButton color="neutral" variant="outline" icon="i-kubai-rotate-cw" @click="loadSweepRecords">{{ t('common.refresh') }}</UButton>
+              <UButton color="neutral" variant="outline" icon="i-kubai-list-checks" @click="loadSweepPlan">{{ t('admin.crypto.loadPlan') }}</UButton>
+              <UButton color="neutral" variant="outline" icon="i-kubai-flask" :disabled="sweeping" @click="doSweep(true)">{{ t('admin.crypto.sweepDryRun') }}</UButton>
               <UButton
                 ref="sweepRunButton"
                 data-testid="crypto-sweep-run"
-                icon="i-lucide-arrow-up-from-line"
+                icon="i-kubai-arrow-up-from-line"
                 :disabled="sweeping || !sweepReady"
                 :title="sweepBlockedTitle"
                 @click="requestSweep"
@@ -1165,7 +1185,7 @@
               role="status"
               color="warning"
               variant="subtle"
-              :icon="windowExpiredVisible ? 'i-lucide-timer-off' : 'i-lucide-lock'"
+              :icon="windowExpiredVisible ? 'i-kubai-timer-off' : 'i-kubai-lock'"
               :title="windowExpiredVisible ? t('admin.crypto.signer.lockedExpired') : t('admin.crypto.signer.locked')"
               :description="windowExpiredVisible ? t('admin.crypto.sweepUnlockWindowExpired') : t('admin.crypto.sweepGate.signerLocked')"
               :actions="[{ label: t('admin.crypto.sweepUnlockCta'), color: 'warning', variant: 'solid', onClick: () => openSweepUnlock() }]"
@@ -1176,7 +1196,7 @@
               role="alert"
               color="warning"
               variant="subtle"
-              icon="i-lucide-triangle-alert"
+              icon="i-kubai-triangle-alert"
               :title="t('admin.crypto.sweepGate.blockedTitle')"
               :description="sweepBlockedDescription"
               data-testid="crypto-sweep-gate-blocked"
@@ -1186,7 +1206,7 @@
               role="status"
               color="success"
               variant="subtle"
-              icon="i-lucide-timer"
+              icon="i-kubai-timer"
               :title="t('admin.crypto.sweepUnlockWindow', { time: signerUnlockLabel })"
               :description="t('admin.crypto.sweepUnlockFocusHint')"
               data-testid="crypto-sweep-unlock-window"
@@ -1196,7 +1216,7 @@
               v-if="activeSweep && !activeSweep.finished"
               color="info"
               variant="subtle"
-              icon="i-lucide-loader-circle"
+              icon="i-kubai-loader-circle"
               :title="t('admin.crypto.sweepRunning')"
               data-testid="crypto-sweep-running"
             >
@@ -1220,10 +1240,10 @@
                 </div>
               </template>
             </UAlert>
-            <UAlert v-if="sweepRunError" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="sweepRunError" />
+            <UAlert v-if="sweepRunError" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :title="sweepRunError" />
 
             <section v-if="blockedSweeps.length" class="crypto-view__blocked space-y-3">
-              <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('admin.crypto.blockedTitle')" :description="t('admin.crypto.blockedHint')" />
+              <UAlert role="alert" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :title="t('admin.crypto.blockedTitle')" :description="t('admin.crypto.blockedHint')" />
               <UTable :data="blockedSweeps" :columns="blockedColumns" :ui="tableUi">
                 <template #address-cell="{ row }"><span class="font-mono">#{{ row.original.job_id }} · {{ short(row.original.address) }}</span></template>
                 <template #owner-cell="{ row }"><CryptoOwnerCell :owner="ownerOf(row.original.address)" /></template>
@@ -1322,17 +1342,17 @@
                 <UButton
                   v-if="selectedDeposits.length"
                   color="warning"
-                  icon="i-lucide-circle-check-big"
+                  icon="i-kubai-circle-check"
                   data-testid="deposit-confirm-open"
                   :loading="confirmingDeposits"
                   :disabled="confirmingDeposits || loadingDeposits"
                   @click="openDepositConfirm"
                 >{{ t('admin.crypto.depositConfirmAction', { count: selectedDeposits.length, total: fmtAmount(selectedDepositsTotal) }) }}</UButton>
-                <UButton color="neutral" variant="outline" icon="i-lucide-scan-search" :loading="scanningDeposits" :disabled="loadingDeposits || scanningDeposits" @click="runDepositCatchup">{{ t('admin.crypto.scanDeposits') }}</UButton>
-                <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="loadingDeposits" @click="loadDeposits">{{ t('common.refresh') }}</UButton>
-                <UButton color="neutral" variant="outline" icon="i-lucide-download" :disabled="exporting" @click="downloadCSV">{{ t('admin.crypto.exportCsv') }}</UButton>
+                <UButton color="neutral" variant="outline" icon="i-kubai-scan-search" :loading="scanningDeposits" :disabled="loadingDeposits || scanningDeposits" @click="runDepositCatchup">{{ t('admin.crypto.scanDeposits') }}</UButton>
+                <UButton color="neutral" variant="outline" icon="i-kubai-rotate-cw" :disabled="loadingDeposits" @click="loadDeposits">{{ t('common.refresh') }}</UButton>
+                <UButton color="neutral" variant="outline" icon="i-kubai-download" :disabled="exporting" @click="downloadCSV">{{ t('admin.crypto.exportCsv') }}</UButton>
                 <UDropdownMenu :items="columnMenu('deposit')" :content="{ align: 'end' }">
-                  <UButton color="neutral" variant="outline" trailing-icon="i-lucide-settings-2">{{ t('admin.crypto.columns') }}</UButton>
+                  <UButton color="neutral" variant="outline" trailing-icon="i-kubai-settings">{{ t('admin.crypto.columns') }}</UButton>
                 </UDropdownMenu>
               </div>
             </div>
@@ -1404,16 +1424,13 @@
               <template #created_at-cell="{ row }"><span class="whitespace-nowrap text-muted">{{ fmtTime(row.original.created_at) }}</span></template>
             </UTable>
 
-            <div class="crypto-view__pager flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
-              <span class="text-sm text-muted">{{ t('admin.crypto.pageSummary', { page: depositPage, pages: depositTotalPages, total: depositSummary.total }) }}</span>
-              <UPagination
-                v-if="depositTotalPages > 1"
-                :page="depositPage"
-                :total="depositSummary.total"
-                :items-per-page="depositPageSize"
-                @update:page="gotoDepositPage"
-              />
-            </div>
+            <Pagination
+              :page="depositPage"
+              :total="depositSummary.total"
+              :page-size="depositPageSize"
+              :show-page-size-selector="false"
+              @update:page="gotoDepositPage"
+            />
           </div>
         </template>
       </UTabs>
@@ -1462,7 +1479,7 @@
     />
     <BaseDialog :show="walletDialog !== null" :title="t('admin.crypto.hotImportAction')" @close="closeWalletDialog">
       <form id="crypto-wallet-form" class="space-y-4" autocomplete="off" @submit.prevent="submitWallet">
-        <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.crypto.hotImportWarning')" />
+        <UAlert color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.crypto.hotImportWarning')" />
         <UFormField :label="t('admin.crypto.hotMnemonic')" required>
           <UInput id="crypto-hot-mnemonic" v-model="hotMnemonic" type="password" autocomplete="off" spellcheck="false" required class="w-full" />
         </UFormField>
@@ -1507,6 +1524,7 @@ import CryptoScanProgress from '@/components/crypto/CryptoScanProgress.vue'
 import { cryptoScanKey, useCryptoScan } from '@/composables/useCryptoScan'
 import ProfileBarkCard from '@/components/user/profile/ProfileBarkCard.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import CryptoOwnerCell from '@/components/crypto/CryptoOwnerCell.vue'
@@ -1634,14 +1652,14 @@ const activeTab = ref('addresses')
 type CryptoSection = 'overview' | 'addresses' | 'sweep' | 'deposits' | 'chains' | 'shared-orders' | 'config'
 const { section, routed, to: sectionTo } = useSectionRoute<CryptoSection>('overview', { overview: 'AdminCrypto', addresses: 'AdminCryptoAddresses', sweep: 'AdminCryptoSweeps', deposits: 'AdminCryptoDeposits', chains: 'AdminCryptoChains', 'shared-orders': 'AdminCryptoSharedOrders', config: 'AdminCryptoSettings' })
 const overviewEntries = computed(() => [
-  { section: 'addresses' as const, label: t('admin.crypto.tabAddresses'), icon: 'i-lucide-wallet' },
-  { section: 'sweep' as const, label: t('admin.crypto.tabSweep'), icon: 'i-lucide-arrow-up-from-line' },
-  { section: 'deposits' as const, label: t('admin.crypto.tabDeposits'), icon: 'i-lucide-arrow-down-to-line' },
-  { section: 'chains' as const, label: t('admin.crypto.tabChains'), icon: 'i-lucide-activity' },
-  { section: 'shared-orders' as const, label: t('admin.crypto.tabSharedOrders'), icon: 'i-lucide-receipt-text' },
-  { section: 'config' as const, label: t('admin.crypto.tabConfig'), icon: 'i-lucide-settings-2' },
+  { section: 'addresses' as const, label: t('admin.crypto.tabAddresses'), icon: 'i-kubai-wallet' },
+  { section: 'sweep' as const, label: t('admin.crypto.tabSweep'), icon: 'i-kubai-arrow-up-from-line' },
+  { section: 'deposits' as const, label: t('admin.crypto.tabDeposits'), icon: 'i-kubai-arrow-down-to-line' },
+  { section: 'chains' as const, label: t('admin.crypto.tabChains'), icon: 'i-kubai-activity' },
+  { section: 'shared-orders' as const, label: t('admin.crypto.tabSharedOrders'), icon: 'i-kubai-receipt' },
+  { section: 'config' as const, label: t('admin.crypto.tabConfig'), icon: 'i-kubai-settings' },
 ])
-const navItems = computed(() => [{ label: t('admin.crypto.tabOverview'), icon: 'i-lucide-layout-dashboard', to: sectionTo('overview') }, ...overviewEntries.value.map(entry => ({ label: entry.label, icon: entry.icon, to: sectionTo(entry.section) }))])
+const navItems = computed(() => [{ label: t('admin.crypto.tabOverview'), icon: 'i-kubai-layout-dashboard', to: sectionTo('overview') }, ...overviewEntries.value.map(entry => ({ label: entry.label, icon: entry.icon, to: sectionTo(entry.section) }))])
 // Seven entries do not fit a phone. The strip scrolls sideways (finger swipe, no scrollbar)
 // instead of squeezing the labels, and keeps the current entry in view.
 const sectionStrip = ref<HTMLElement | null>(null)
@@ -2145,7 +2163,7 @@ const sweepAutoConfirmMessage = computed(() =>
 
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
-    active: 'admin.crypto.statusActive', disabled: 'admin.crypto.statusDisabled',
+    active: 'admin.crypto.statusActive', legacy: 'admin.crypto.statusLegacy', disabled: 'admin.crypto.statusDisabled',
     credited: 'deposit.statusCredited', pending: 'deposit.statusPending',
     ignored: 'deposit.statusIgnored', reverted: 'deposit.statusReverted',
     swept: 'admin.crypto.statusSwept', failed: 'admin.crypto.failed',
@@ -2206,22 +2224,22 @@ function depositRevokeReason(row: DepositRecord): string {
 }
 
 const addressStats = computed(() => [
-  { label: 'admin.crypto.statAddresses', icon: 'i-lucide-wallet-cards', value: addressSummary.value.address_count },
-  { label: 'admin.crypto.statDeposits', icon: 'i-lucide-inbox', value: addressSummary.value.deposit_count },
-  { label: 'admin.crypto.statCredited', icon: 'i-lucide-arrow-down-to-line', value: fmtAmount(addressSummary.value.credited_total) },
-  { label: 'admin.crypto.statSwept', icon: 'i-lucide-arrow-up-from-line', value: fmtAmount(addressSummary.value.swept_total) },
-  { label: 'admin.crypto.statUnswept', icon: 'i-lucide-hourglass', value: fmtAmount(addressSummary.value.credited_total - addressSummary.value.swept_total) }
+  { label: 'admin.crypto.statAddresses', icon: 'i-kubai-wallet-cards', value: addressSummary.value.address_count },
+  { label: 'admin.crypto.statDeposits', icon: 'i-kubai-inbox', value: addressSummary.value.deposit_count },
+  { label: 'admin.crypto.statCredited', icon: 'i-kubai-arrow-down-to-line', value: fmtAmount(addressSummary.value.credited_total) },
+  { label: 'admin.crypto.statSwept', icon: 'i-kubai-arrow-up-from-line', value: fmtAmount(addressSummary.value.swept_total) },
+  { label: 'admin.crypto.statUnswept', icon: 'i-kubai-hourglass', value: fmtAmount(addressSummary.value.credited_total - addressSummary.value.swept_total) }
 ])
 const depositStats = computed(() => [
-  { label: 'admin.crypto.depTotal', icon: 'i-lucide-list-checks', value: depositSummary.value.total },
-  { label: 'admin.crypto.depCredited', icon: 'i-lucide-circle-check', value: depositSummary.value.credited },
-  { label: 'admin.crypto.depPending', icon: 'i-lucide-hourglass', value: depositSummary.value.pending },
-  { label: 'admin.crypto.depIgnored', icon: 'i-lucide-circle-alert', value: depositSummary.value.ignored },
-  { label: 'admin.crypto.depAmount', icon: 'i-lucide-coins', value: fmtAmount(depositSummary.value.amount) },
+  { label: 'admin.crypto.depTotal', icon: 'i-kubai-list-checks', value: depositSummary.value.total },
+  { label: 'admin.crypto.depCredited', icon: 'i-kubai-circle-check', value: depositSummary.value.credited },
+  { label: 'admin.crypto.depPending', icon: 'i-kubai-hourglass', value: depositSummary.value.pending },
+  { label: 'admin.crypto.depIgnored', icon: 'i-kubai-circle-alert', value: depositSummary.value.ignored },
+  { label: 'admin.crypto.depAmount', icon: 'i-kubai-coins', value: fmtAmount(depositSummary.value.amount) },
   // Instant-credit risk window: a nonzero provisional count means money is out
   // before final confirmation; revoked counts the claw-backs (subset of reverted).
-  { label: 'admin.crypto.depProvisional', icon: 'i-lucide-timer', value: depositSummary.value.provisional ?? 0 },
-  { label: 'admin.crypto.depRevoked', icon: 'i-lucide-undo-2', value: depositSummary.value.revoked ?? 0 }
+  { label: 'admin.crypto.depProvisional', icon: 'i-kubai-timer', value: depositSummary.value.provisional ?? 0 },
+  { label: 'admin.crypto.depRevoked', icon: 'i-kubai-undo-2', value: depositSummary.value.revoked ?? 0 }
 ])
 
 // --- RPC endpoint table -------------------------------------------------
@@ -2475,8 +2493,8 @@ function switchTab(id: string) {
 }
 
 const creditRateModeOptions = computed<SelectOption[]>(() => [
-  { value: 'custom', label: t('admin.crypto.creditRateModeCustom'), icon: 'i-lucide-sliders-horizontal' },
-  { value: 'okx_c2c', label: t('admin.crypto.creditRateModeOkx'), icon: 'i-lucide-line-chart' }
+  { value: 'custom', label: t('admin.crypto.creditRateModeCustom'), icon: 'i-kubai-sliders' },
+  { value: 'okx_c2c', label: t('admin.crypto.creditRateModeOkx'), icon: 'i-kubai-chart-line' }
 ])
 const creditRatePreview = ref<CryptoCreditRatePreview | null>(null)
 const loadingCreditRate = ref(false)
@@ -2614,6 +2632,25 @@ const okxBonusBreakdownText = computed(() => {
     percent: formatBonusPercent(effectiveCreditBonusPercent.value),
     effective: formatCreditRate(okxEffectiveRate.value)
   })
+})
+
+const exchangeBreakdownText = computed(() => {
+  const preview = creditRatePreview.value
+  if (!preview || preview.mode !== 'okx_c2c') return ''
+  const parts: string[] = []
+  if (typeof preview.binance_rate === 'number' && Number.isFinite(preview.binance_rate) && preview.binance_rate > 0) {
+    parts.push(t('admin.crypto.creditRateBreakdownBinance', {
+      count: preview.binance_sample_count ?? 5,
+      rate: formatCreditRate(preview.binance_rate)
+    }))
+  }
+  if (typeof preview.okx_rate === 'number' && Number.isFinite(preview.okx_rate) && preview.okx_rate > 0) {
+    parts.push(t('admin.crypto.creditRateBreakdownOkx', {
+      count: preview.okx_sample_count ?? 5,
+      rate: formatCreditRate(preview.okx_rate)
+    }))
+  }
+  return parts.join(' · ')
 })
 
 async function loadCreditRatePreview(options?: { mode?: CreditRateMode; refresh?: boolean }) {
@@ -2876,6 +2913,7 @@ async function loadConfig() {
       credit_bonus_percent: loaded.credit_bonus_percent ?? 0,
       credit_rate_mode: loaded.credit_rate_mode === 'okx_c2c' ? 'okx_c2c' : 'custom',
       okx_c2c_price_url: loaded.okx_c2c_price_url ?? '',
+      binance_c2c_price_url: loaded.binance_c2c_price_url ?? '',
       native_price_url: loaded.native_price_url ?? '',
       sweep_auto: loaded.sweep_auto ?? false,
       auto_gas_on_deposit: loaded.auto_gas_on_deposit ?? true,
@@ -2940,6 +2978,7 @@ const RISKY_FIELDS: Array<{ key: keyof CryptoConfig; label: string }> = [
   { key: 'credit_multiplier', label: 'admin.crypto.creditMultiplier' },
   { key: 'credit_bonus_percent', label: 'admin.crypto.creditBonusPercent' },
   { key: 'okx_c2c_price_url', label: 'admin.crypto.okxC2cPriceUrl' },
+  { key: 'binance_c2c_price_url', label: 'admin.crypto.binanceC2cPriceUrl' },
   { key: 'native_price_url', label: 'admin.crypto.nativePriceUrl' },
   { key: 'chains', label: 'admin.crypto.chains' },
   { key: 'rpc', label: 'admin.crypto.rpc' },
@@ -2969,7 +3008,7 @@ function normalizeFieldForDiff(cfg: CryptoConfig, key: keyof CryptoConfig): unkn
   if (key === 'confirmations') return sanitizeNonNegativeIntMap(cfg[key])
   if (key === 'scan_interval_by_chain') return sanitizePositiveIntMap(cfg[key])
   if (key === 'hot_wallet_solana') return String(cfg[key] ?? '').trim()
-  if (key === 'okx_c2c_price_url') return String(cfg[key] ?? '').trim()
+  if (key === 'okx_c2c_price_url' || key === 'binance_c2c_price_url') return String(cfg[key] ?? '').trim()
   if (key === 'credit_bonus_percent' || key === 'credit_multiplier') {
     const raw = cfg[key] as unknown
     if (key === 'credit_bonus_percent' && raw === undefined) return 0
@@ -3154,8 +3193,8 @@ async function saveConfig() {
       configSaved.value = true
       // Stored, but a sweep or scan in progress delays the apply. It is not a failure.
       if (!result.applied) appStore.showInfo(t('admin.crypto.saveApplyDeferred'), 10000)
-      if (snapshot.credit_rate_mode === 'okx_c2c' && ('credit_rate_mode' in patch || 'okx_c2c_price_url' in patch || 'credit_bonus_percent' in patch)) {
-        void loadCreditRatePreview({ mode: 'okx_c2c', refresh: 'okx_c2c_price_url' in patch })
+      if (snapshot.credit_rate_mode === 'okx_c2c' && ('credit_rate_mode' in patch || 'okx_c2c_price_url' in patch || 'binance_c2c_price_url' in patch || 'credit_bonus_percent' in patch)) {
+        void loadCreditRatePreview({ mode: 'okx_c2c', refresh: 'okx_c2c_price_url' in patch || 'binance_c2c_price_url' in patch })
       }
       await loadWalletStatus()
     }
@@ -3181,7 +3220,7 @@ function buildConfigPatch(): CryptoConfigPatch {
     // configured endpoints when another setting is saved.
     if (key === 'hot_index' || key === 'rpc_configured' || (key === 'rpc' && !rpcUnlocked.value)) continue
     // A blank feed URL preserves the currently stored endpoint, matching the hint copy.
-    if (key === 'okx_c2c_price_url' && !String(after[key] ?? '').trim()) continue
+    if ((key === 'okx_c2c_price_url' || key === 'binance_c2c_price_url') && !String(after[key] ?? '').trim()) continue
     const nextVal = normalizeFieldForDiff(after, key)
     const prevVal = normalizeFieldForDiff(before, key)
     if (JSON.stringify(prevVal) !== JSON.stringify(nextVal)) {
@@ -3256,10 +3295,12 @@ async function loadAddresses() {
 }
 
 async function toggleAddress(row: DepositAddress) {
-  const next = row.status === 'active' ? 'disabled' : 'active'
+  const next = row.status === 'active' || row.status === 'legacy'
+    ? 'disabled'
+    : row.has_active_sibling ? 'legacy' : 'active'
   const label = t('admin.crypto.addressConfirmMessage', {
     address: row.address,
-    action: t(next === 'disabled' ? 'admin.crypto.disable' : 'admin.crypto.enable')
+    action: t(next === 'disabled' ? 'admin.crypto.disable' : next === 'legacy' ? 'admin.crypto.restoreLegacy' : 'admin.crypto.enable')
   })
   await withCryptoVerification(label, async (verification) => {
     await setAddressStatus(row.id, next, verification)

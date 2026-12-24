@@ -8,7 +8,7 @@
   >
     <form id="bulk-edit-account-form" class="space-y-5" @submit.prevent="() => handleSubmit()">
       <!-- Mixed platform warning -->
-      <UAlert v-if="isMixedPlatform" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.accounts.bulkEdit.mixedPlatformWarning', { platforms: targetSelectedPlatforms.join(', ') })" />
+      <UAlert v-if="isMixedPlatform" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.bulkEdit.mixedPlatformWarning', { platforms: targetSelectedPlatforms.join(', ') })" />
 
       <SettingPanel summary-count-key="common.settingsSummary.willChange" summary-empty-key="common.settingsSummary.noneSelected">
       <SettingGroup :title="t('admin.accounts.formSections.network')">
@@ -76,7 +76,7 @@
           role="group"
           aria-labelledby="bulk-edit-model-restriction-label"
         >
-          <UAlert v-if="isOpenAIModelRestrictionDisabled" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.accounts.openai.modelRestrictionDisabledByPassthrough')" />
+          <UAlert v-if="isOpenAIModelRestrictionDisabled" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.openai.modelRestrictionDisabledByPassthrough')" />
 
           <template v-else>
             <!-- Mode Toggle -->
@@ -85,7 +85,7 @@
                 :color="modelRestrictionMode === 'whitelist' ? 'primary' : 'neutral'"
                 :variant="modelRestrictionMode === 'whitelist' ? 'solid' : 'ghost'"
                 size="sm"
-                icon="i-lucide-circle-check"
+                icon="i-kubai-circle-check"
                 block
                 class="flex-1"
                 type="button"
@@ -95,7 +95,7 @@
                 :color="modelRestrictionMode === 'mapping' ? 'primary' : 'neutral'"
                 :variant="modelRestrictionMode === 'mapping' ? 'solid' : 'ghost'"
                 size="sm"
-                icon="i-lucide-arrow-left-right"
+                icon="i-kubai-arrow-left-right"
                 block
                 class="flex-1"
                 type="button"
@@ -105,7 +105,7 @@
 
             <!-- Whitelist Mode -->
             <div v-if="modelRestrictionMode === 'whitelist'">
-              <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.selectAllowedModels')" class="mb-3" />
+              <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.selectAllowedModels')" class="mb-3" />
 
               <ModelWhitelistSelector
                 v-model="allowedModels"
@@ -122,7 +122,7 @@
 
             <!-- Mapping Mode -->
             <div v-else>
-              <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.mapRequestModels')" class="mb-3" />
+              <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.mapRequestModels')" class="mb-3" />
 
               <!-- Model Mapping List -->
               <div v-if="modelMappings.length > 0" class="mb-3 space-y-2">
@@ -137,7 +137,7 @@
                     :placeholder="t('admin.accounts.requestModel')"
                     class="flex-1"
                   />
-                  <UIcon name="i-lucide-arrow-right" class="size-4 flex-shrink-0 text-muted" />
+                  <UIcon name="i-kubai-arrow-right" class="size-4 flex-shrink-0 text-muted" />
                   <UInput
                     v-model="mapping.to"
                     type="text"
@@ -149,7 +149,7 @@
                     variant="ghost"
                     square
                     size="sm"
-                    icon="i-lucide-trash-2"
+                    icon="i-kubai-trash"
                     :aria-label="t('admin.accounts.formActions.remove')"
                     type="button"
                     @click="removeModelMapping(index)"
@@ -157,7 +157,7 @@
                 </div>
               </div>
 
-              <UButton color="neutral" variant="soft" block icon="i-lucide-plus" class="mb-3" type="button" @click="addModelMapping">{{ t('admin.accounts.addMapping') }}</UButton>
+              <UButton color="neutral" variant="soft" block icon="i-kubai-plus" class="mb-3" type="button" @click="addModelMapping">{{ t('admin.accounts.addMapping') }}</UButton>
 
               <!-- Quick Add Buttons -->
               <div class="flex flex-wrap gap-2">
@@ -197,7 +197,7 @@
           role="group"
           aria-labelledby="bulk-edit-auto-sync-label"
         >
-          <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.bulkEdit.autoSyncHint')" class="mb-3" />
+          <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.bulkEdit.autoSyncHint')" class="mb-3" />
           <p v-if="targetMode === 'filtered'" class="mb-3 text-xs text-muted">{{ t('admin.accounts.bulkEdit.autoSyncSelectOnly') }}</p>
 
           <div class="mb-3 flex items-center justify-between gap-3 rounded-lg border border-default px-3 py-2">
@@ -210,9 +210,23 @@
             <Select
               v-model="modelAutoSyncInterval"
               id="bulk-edit-auto-sync-interval"
-              class="w-36"
+              class="w-48"
               :options="autoSyncIntervalOptions"
             />
+            <div v-if="modelAutoSyncInterval === 'custom'" class="flex items-center gap-1">
+              <UInput
+                v-model="modelAutoSyncCustomIntervalInput"
+                type="number"
+                min="1"
+                max="720"
+                step="1"
+                size="sm"
+                class="w-24"
+                :placeholder="t('admin.accounts.bulkEdit.autoSyncIntervalCustomPlaceholder')"
+                data-testid="bulk-edit-auto-sync-custom-interval"
+              />
+              <span class="text-xs text-muted">{{ t('admin.accounts.modelAutoSync.intervalUnitHours') }}</span>
+            </div>
           </div>
 
           <div class="rounded-lg border border-default p-3">
@@ -224,7 +238,7 @@
                 size="sm"
                 color="neutral"
                 variant="outline"
-                icon="i-lucide-refresh-cw"
+                icon="i-kubai-rotate-cw"
                 :loading="modelSyncState.running"
                 :disabled="modelSyncState.running || targetMode === 'filtered' || accountIds.length === 0"
                 @click="runSerialModelSync"
@@ -327,7 +341,7 @@
       </SettingGroup>
 
       <UCollapsible>
-        <UButton type="button" color="neutral" variant="ghost" :label="t('admin.accounts.advancedOptions')" trailing-icon="i-lucide-chevron-down" class="group -ms-2.5 font-semibold text-highlighted" :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }" data-testid="bulk-edit-advanced-options-toggle" />
+        <UButton type="button" color="neutral" variant="ghost" :label="t('admin.accounts.advancedOptions')" trailing-icon="i-kubai-chevron-down" class="group -ms-2.5 font-semibold text-highlighted" :ui="{ trailingIcon: 'transition-transform duration-200 group-data-[state=open]:rotate-180' }" data-testid="bulk-edit-advanced-options-toggle" />
         <template #content>
           <div class="space-y-6 pt-4">
       <SettingGroup :title="t('admin.accounts.formSections.forwarding')">
@@ -413,7 +427,7 @@
         <template #fields>
         <div v-if="enableHeaderOverride" id="bulk-edit-header-override-body" class="space-y-3">
           <div v-if="headerOverrideEnabled" class="space-y-3">
-            <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :description="t('admin.accounts.headerOverride.info')" />
+            <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.headerOverride.info')" />
 
             <p class="text-xs text-warning">
               {{ t('admin.accounts.headerOverride.bulkReplaceHint') }}
@@ -858,7 +872,7 @@
                 variant="ghost"
                 square
                 size="sm"
-                icon="i-lucide-trash-2"
+                icon="i-kubai-trash"
                 :aria-label="t('admin.accounts.formActions.remove')"
                 type="button"
                 @click="removeOpenAICompactModelMapping(index)"
@@ -869,7 +883,7 @@
             color="neutral"
             variant="soft"
             block
-            icon="i-lucide-plus"
+            icon="i-kubai-plus"
             class="mb-3"
             type="button"
             data-testid="bulk-edit-openai-compact-model-mapping-add"
@@ -1000,7 +1014,7 @@
         <template #title><span id="bulk-edit-custom-error-codes-label" class="setting-row__label-text">{{ t('admin.accounts.customErrorCodes') }}</span></template>
         <template #fields>
         <div v-if="enableCustomErrorCodes" id="bulk-edit-custom-error-codes-body" class="space-y-3">
-          <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('admin.accounts.customErrorCodesWarning')" />
+          <UAlert color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.customErrorCodesWarning')" />
 
           <!-- Error Code Buttons -->
           <div class="flex flex-wrap gap-2">
@@ -1029,7 +1043,7 @@
               class="flex-1"
             />
             <UButton color="neutral" variant="outline" type="button" @click="addCustomErrorCode" class="px-3">
-              <UIcon name="i-lucide-plus" class="size-4" />
+              <UIcon name="i-kubai-plus" class="size-4" />
             </UButton>
           </div>
 
@@ -1046,7 +1060,7 @@
                 variant="link"
                 square
                 size="xs"
-                icon="i-lucide-x"
+                icon="i-kubai-x"
                 :aria-label="t('admin.accounts.formActions.remove')"
                 class="-me-1 p-0"
                 type="button"
@@ -1522,12 +1536,39 @@ const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAICompactModelMappings = ref<ModelMapping[]>([])
 const rpmLimitEnabled = ref(false)
 const modelAutoSyncEnabled = ref(true)
-const modelAutoSyncInterval = ref('24')
+const modelAutoSyncInterval = ref('default')
+const modelAutoSyncCustomIntervalInput = ref('')
+const bulkGlobalAutoSyncDefaultEnabled = ref(true)
+const bulkGlobalAutoSyncDefaultHours = ref(1)
 const { state: modelSyncState, start: startSerialModelSync, reset: resetSerialModelSync } = useSerialModelWhitelistSync()
-const autoSyncIntervalOptions = computed(() => [1, 6, 12, 24, 72].map(hours => ({
-  value: String(hours),
-  label: t('admin.accounts.bulkEdit.autoSyncIntervalHours', { hours }),
-})))
+const autoSyncIntervalOptions = computed(() => [
+  {
+    value: 'default',
+    label: t('admin.accounts.bulkEdit.autoSyncIntervalDefault', { hours: bulkGlobalAutoSyncDefaultHours.value }),
+  },
+  ...[1, 6, 12, 24, 72].map(hours => ({
+    value: String(hours),
+    label: t('admin.accounts.bulkEdit.autoSyncIntervalHours', { hours }),
+  })),
+  {
+    value: 'custom',
+    label: t('admin.accounts.bulkEdit.autoSyncIntervalCustom'),
+  },
+])
+
+const hydrateBulkGlobalAutoSyncSettings = async () => {
+  if (typeof adminAPI.accounts.getModelWhitelistAutoSyncSettings !== 'function') return
+  try {
+    const settings = await adminAPI.accounts.getModelWhitelistAutoSyncSettings()
+    if (!settings) return
+    bulkGlobalAutoSyncDefaultEnabled.value = settings.default_enabled !== false
+    if (typeof settings.default_interval_hours === 'number' && settings.default_interval_hours >= 1) {
+      bulkGlobalAutoSyncDefaultHours.value = settings.default_interval_hours
+    }
+  } catch {
+    // Non-blocking global default hydration.
+  }
+}
 const modelSyncPercent = computed(() => {
   const total = modelSyncState.value.total
   return total > 0 ? Math.round((modelSyncState.value.completed / total) * 100) : 0
@@ -1862,10 +1903,27 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     // Persisted as an account-level policy; the sync itself stays a serial read-then-write
     // job so an upstream outage can never wipe a working whitelist.
     const extra = ensureExtra()
-    extra.model_whitelist_auto_sync = {
-      enabled: modelAutoSyncEnabled.value,
-      interval_hours: Number(modelAutoSyncInterval.value) || 24,
-      mode: 'whitelist',
+    if (modelAutoSyncInterval.value === 'default') {
+      if (modelAutoSyncEnabled.value === bulkGlobalAutoSyncDefaultEnabled.value) {
+        // Matches global defaults: clear per-account override so accounts follow global defaults dynamically.
+        extra.model_whitelist_auto_sync = null
+      } else {
+        extra.model_whitelist_auto_sync = {
+          enabled: modelAutoSyncEnabled.value,
+          use_global_default_interval: true,
+          mode: 'whitelist',
+        }
+      }
+    } else {
+      const parsedHours =
+        modelAutoSyncInterval.value === 'custom'
+          ? Math.max(1, Math.min(720, Math.trunc(Number(modelAutoSyncCustomIntervalInput.value) || bulkGlobalAutoSyncDefaultHours.value)))
+          : Number(modelAutoSyncInterval.value) || bulkGlobalAutoSyncDefaultHours.value
+      extra.model_whitelist_auto_sync = {
+        enabled: modelAutoSyncEnabled.value,
+        interval_hours: parsedHours,
+        mode: 'whitelist',
+      }
     }
   }
 
@@ -2329,8 +2387,10 @@ watch(
       enableRpmLimit.value = false
       enableModelAutoSync.value = false
       modelAutoSyncEnabled.value = true
-      modelAutoSyncInterval.value = '24'
+      modelAutoSyncInterval.value = 'default'
+      modelAutoSyncCustomIntervalInput.value = ''
       resetSerialModelSync()
+      void hydrateBulkGlobalAutoSyncSettings()
 
       // Reset all values
       baseUrl.value = ''

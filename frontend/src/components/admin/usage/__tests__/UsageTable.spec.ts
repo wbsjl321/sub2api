@@ -59,7 +59,7 @@ const messages: Record<string, string> = {
   'usage.imageTotalPrice': 'Image total price',
   'usage.stream': 'Stream',
   'usage.sync': 'Sync',
-  'usage.claudeRefusal': 'Claude policy refusal',
+  'usage.claudeRefusal': 'Policy refusal',
   'usage.upstreamZeroOutput': 'Upstream zero output',
   'usage.nativeCompactionV2': 'Compaction',
   'admin.usage.billingModeToken': 'Token',
@@ -84,6 +84,7 @@ const messages: Record<string, string> = {
   'usage.outputRateHint': 'Average output tokens per second',
   'usage.cacheHitRate': 'Cache hit rate',
   'usage.cacheHitRateBadge': 'Cache {rate}%',
+  'usage.inflightReceiving': 'Receiving request',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -297,7 +298,7 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.get('[data-testid="native-compaction-badge"]').text()).toBe('Compaction')
   })
 
-  it('labels Claude policy refusal rows with a distinct warning badge, stream or not', () => {
+  it('labels policy refusal rows with a distinct warning badge, stream or not', () => {
     const DataTableStreamStub = {
       props: ['data'],
       template: `
@@ -332,8 +333,8 @@ describe('admin UsageTable tooltip', () => {
 
     const badges = wrapper.findAll('[data-testid="request-type-badge"]')
     expect(badges).toHaveLength(5)
-    expect(badges[0].text()).toBe('Claude policy refusal')
-    expect(badges[1].text()).toBe('Claude policy refusal')
+    expect(badges[0].text()).toBe('Policy refusal')
+    expect(badges[1].text()).toBe('Policy refusal')
     expect(badges[0].classes()).toContain('bg-orange-100')
     expect(badges[0].classes()).toContain('text-orange-800')
     // 与 cyber（红）、unknown/其它类型的颜色区分开
@@ -381,7 +382,7 @@ describe('admin UsageTable tooltip', () => {
     })
 
     const tooltipTriggers = wrapper.findAll('.group.relative')
-    await tooltipTriggers[tooltipTriggers.length - 1].trigger('mouseenter')
+    await tooltipTriggers[tooltipTriggers.length - 1].trigger('click')
     await nextTick()
 
     const text = wrapper.text()
@@ -434,11 +435,11 @@ describe('admin UsageTable tooltip', () => {
         global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
       })
       const triggers = wrapper.findAll('.group.relative')
-      await triggers[triggers.length - 1].trigger('mouseenter')
+      await triggers[triggers.length - 1].trigger('click')
       await nextTick()
-      const rows = wrapper.get('.fixed').findAll('div.flex.items-center.justify-between.gap-6')
+      const rows = wrapper.get('.usage-cost-tooltip').findAll('div.flex.items-center.justify-between.gap-6')
       const line = (label: string) => rows.find((item) => item.findAll('span')[0].text() === label)
-      const blockRows = wrapper.get('.fixed').findAll('div.flex.items-center.justify-between.gap-4')
+      const blockRows = wrapper.get('.usage-cost-tooltip').findAll('div.flex.items-center.justify-between.gap-4')
       return {
         wrapper,
         labels: rows.map((item) => item.findAll('span')[0].text()),
@@ -538,7 +539,7 @@ describe('admin UsageTable tooltip', () => {
       expect(user.labels).not.toContain('Upstream cost')
       expect(user.wrapper.find('[data-testid="usage-upstream-cost"]').exists()).toBe(false)
       // 用户端连数字都不能出现：total_cost 只有管理端能看到
-      expect(user.wrapper.get('.fixed').text()).not.toContain('0.02272')
+      expect(user.wrapper.get('.usage-cost-tooltip').text()).not.toContain('0.02272')
     })
 
     // 分组倍率 × 档位倍率 ≤ 0 时反推标准价会除零：整行退回老样子，不出现新行、不出现 NaN / Infinity
@@ -557,7 +558,7 @@ describe('admin UsageTable tooltip', () => {
         for (const testid of ['usage-tier-multiplier', 'usage-combined-multiplier', 'usage-standard-price', 'usage-upstream-cost']) {
           expect(wrapper.find(`[data-testid="${testid}"]`).exists(), testid).toBe(false)
         }
-        const text = wrapper.get('.fixed').text()
+        const text = wrapper.get('.usage-cost-tooltip').text()
         expect(text).not.toContain('NaN')
         expect(text).not.toContain('Infinity')
         wrapper.unmount()
@@ -666,7 +667,7 @@ describe('admin UsageTable tooltip', () => {
         expect(value('Original (Standard price)')).toBe('$0.00877600')
         expect(value('User billed')).toBe('$0.00140416')
         // 上游 6 倍价在用户端的气泡里一个数字都不能出现
-        const text = wrapper.get('.fixed').text()
+        const text = wrapper.get('.usage-cost-tooltip').text()
         for (const upstream of ['0.015756', '0.0369', '12.0000', '60.0000', '0.052656']) {
           expect(text, upstream).not.toContain(upstream)
         }
@@ -816,10 +817,10 @@ describe('admin UsageTable tooltip', () => {
       })
       // 每行两个触发点：[tokens 1, cost 1, tokens 2, cost 2]
       const triggers = wrapper.findAll('.group.relative')
-      await triggers[1].trigger('mouseenter')
+      await triggers[1].trigger('click')
       await nextTick()
       expect(wrapper.text()).toContain('Combined rate')
-      await triggers[3].trigger('mouseenter')
+      await triggers[3].trigger('click')
       await nextTick()
       expect(wrapper.text()).not.toContain('Combined rate')
     })
@@ -832,13 +833,13 @@ describe('admin UsageTable tooltip', () => {
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     const triggers = wrapper.findAll('.group.relative')
-    await triggers[triggers.length - 1].trigger('mouseenter')
+    await triggers[triggers.length - 1].trigger('click')
     await nextTick()
     expect(wrapper.get('[data-testid="fixed-tool-billing"]').text()).toContain('Fixed per call')
     expect(wrapper.text()).toContain('$0.00500000')
-    await wrapper.setProps({ data: [{ ...row, inbound_endpoint: '/v1/responses', input_tokens: 10 }] })
+    await wrapper.setProps({ data: [{ ...row, request_id: 'req-admin-responses', inbound_endpoint: '/v1/responses', input_tokens: 10 }] })
     const updated = wrapper.findAll('.group.relative')
-    await updated[updated.length - 1].trigger('mouseenter')
+    await updated[updated.length - 1].trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="fixed-tool-billing"]').exists()).toBe(false)
   })
@@ -1044,8 +1045,8 @@ describe('admin UsageTable tooltip', () => {
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     const triggers = wrapper.findAll('.group.relative')
-    await triggers[triggers.length - 1].trigger('mouseenter')
-    const amounts = wrapper.get('.fixed').findAll('span').map(span => span.text())
+    await triggers[triggers.length - 1].trigger('click')
+    const amounts = wrapper.get('.usage-cost-tooltip').findAll('span').map(span => span.text())
     expect(amounts).toEqual(expect.arrayContaining([
       '$0.00000001', '$0.00000002', '$0.00000003', '$0.00000004',
       '$0.00000005', '$0.00000006', '$0.00000022', '$0.00000042', '$0.00000018',
@@ -1064,8 +1065,8 @@ describe('admin UsageTable tooltip', () => {
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     const triggers = wrapper.findAll('.group.relative')
-    await triggers[triggers.length - 1].trigger('mouseenter')
-    const amounts = wrapper.get('.fixed').findAll('span').map(span => span.text()).filter(text => text.startsWith('$'))
+    await triggers[triggers.length - 1].trigger('click')
+    const amounts = wrapper.get('.usage-cost-tooltip').findAll('span').map(span => span.text()).filter(text => text.startsWith('$'))
     expect(amounts).toEqual(['$0.00000000', '$0.00000000', '$0.00000000', '$0.00000000'])
     wrapper.unmount()
   })
@@ -1297,7 +1298,7 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    await wrapper.find('.group.relative').trigger('mouseenter')
+    await wrapper.find('.group.relative').trigger('click')
     await nextTick()
 
     const text = wrapper.text()
@@ -1341,7 +1342,7 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    await wrapper.find('.group.relative').trigger('mouseenter')
+    await wrapper.find('.group.relative').trigger('click')
     await nextTick()
 
     const text = wrapper.text()
@@ -1644,9 +1645,9 @@ describe('UsageTable ghost image_input_cost and zero-output diagnostic gates', (
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
     const triggers = wrapper.findAll('.group.relative')
-    await triggers[triggers.length - 1].trigger('mouseenter')
+    await triggers[triggers.length - 1].trigger('click')
     await nextTick()
-    const costText = wrapper.get('.fixed').text()
+    const costText = wrapper.get('.usage-cost-tooltip').text()
     expect(costText).toContain('$2.0000 / 1M tokens')
     expect(costText).not.toContain('usage.imageInputTokenPrice')
     expect(costText).not.toContain('usage.imageInputCost')
@@ -1963,6 +1964,238 @@ describe('UsageTable ghost image_input_cost and zero-output diagnostic gates', (
     expect(groupLabel.classes()).toContain('truncate')
     expect(groupLabel.classes()).toContain('whitespace-nowrap')
     expect(groupLabel.text()).toBe('DeepSeek · 演示')
+    wrapper.unmount()
+  })
+
+  it('explains divergent account_stats_cost in admin tooltip and divergent self-operated owner_cost in subsite tooltip', async () => {
+    const stubs = { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true }
+    const divergentRow = {
+      ...baseImageRow,
+      billing_mode: 'token',
+      image_count: 0,
+      request_id: 'issue-1395-divergent',
+      total_cost: 0.0706355,
+      actual_cost: 0.1271439,
+      account_stats_cost: 0.00116085,
+      account_rate_multiplier: 1.5,
+      is_self_operated: true,
+      owner_cost: 0.00174127,
+    }
+    const matchingRow = {
+      ...divergentRow,
+      request_id: 'issue-1395-matching',
+      account_stats_cost: 0.0706355,
+      owner_cost: 0.0706355 * 1.5,
+    }
+
+    // Admin tooltip shows account stats base row + hint only when account_stats_cost differs from total_cost.
+    const adminDiv = mount(UsageTable, {
+      props: { data: [divergentRow] as never, loading: false, columns: [], showAccountBilling: true },
+      global: { stubs },
+    })
+    const adminDivTriggers = adminDiv.findAll('.group.relative')
+    await adminDivTriggers[adminDivTriggers.length - 1].trigger('click')
+    await nextTick()
+    const baseRow = adminDiv.find('[data-testid="usage-account-stats-base"]')
+    expect(baseRow.exists()).toBe(true)
+    expect(baseRow.text()).toContain('$0.00116085')
+    expect(baseRow.text()).toContain('usage.accountStatsBaseHint')
+    adminDiv.unmount()
+
+    const adminMatch = mount(UsageTable, {
+      props: { data: [matchingRow] as never, loading: false, columns: [], showAccountBilling: true },
+      global: { stubs },
+    })
+    const adminMatchTriggers = adminMatch.findAll('.group.relative')
+    await adminMatchTriggers[adminMatchTriggers.length - 1].trigger('click')
+    await nextTick()
+    expect(adminMatch.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+    adminMatch.unmount()
+
+    // Subsite tooltip shows self-operated cost mismatch hint only when owner_cost diverges from total_cost * account_rate_multiplier,
+    // and never leaks admin account_stats_cost base row.
+    const subsiteDiv = mount(UsageTable, {
+      props: {
+        data: [divergentRow] as never,
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+        ownerCostLabel: 'Cost',
+      },
+      global: { stubs },
+    })
+    const subsiteDivTriggers = subsiteDiv.findAll('.group.relative')
+    await subsiteDivTriggers[subsiteDivTriggers.length - 1].trigger('click')
+    await nextTick()
+    expect(subsiteDiv.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+    expect(subsiteDiv.find('[data-testid="usage-tooltip-owner-cost-hint"]').exists()).toBe(true)
+    expect(subsiteDiv.get('[data-testid="usage-tooltip-owner-cost-hint"]').text()).toContain('usage.ownerCostStatsPricingHint')
+    subsiteDiv.unmount()
+
+    const subsiteMatch = mount(UsageTable, {
+      props: {
+        data: [matchingRow] as never,
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+        ownerCostLabel: 'Cost',
+      },
+      global: { stubs },
+    })
+    const subsiteMatchTriggers = subsiteMatch.findAll('.group.relative')
+    await subsiteMatchTriggers[subsiteMatchTriggers.length - 1].trigger('click')
+    await nextTick()
+    expect(subsiteMatch.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+    expect(subsiteMatch.find('[data-testid="usage-tooltip-owner-cost-hint"]').exists()).toBe(false)
+    subsiteMatch.unmount()
+
+    // Non-self-operated distribution row in subsite view never renders account-stats-base or owner-cost hint.
+    const distributionRow = {
+      ...divergentRow,
+      request_id: 'issue-1395-subsite-distribution',
+      is_self_operated: false,
+      owner_cost: 0.05,
+    }
+    const subsiteDist = mount(UsageTable, {
+      props: {
+        data: [distributionRow] as never,
+        loading: false,
+        columns: [],
+        showAccountBilling: false,
+        ownerCostLabel: 'Cost',
+      },
+      global: { stubs },
+    })
+    const subsiteDistTriggers = subsiteDist.findAll('.group.relative')
+    await subsiteDistTriggers[subsiteDistTriggers.length - 1].trigger('click')
+    await nextTick()
+    expect(subsiteDist.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+    expect(subsiteDist.find('[data-testid="usage-tooltip-owner-cost-hint"]').exists()).toBe(false)
+    subsiteDist.unmount()
+
+    // Waived zero-output rows and independent tool rows suppress both hints in admin and subsite tooltips.
+    const suppressedRows = [
+      {
+        ...divergentRow,
+        request_id: 'issue-1395-zero-total-waived',
+        total_cost: 0,
+        actual_cost: 0,
+        account_stats_cost: 0.05,
+        owner_cost: 0.075,
+      },
+      {
+        ...divergentRow,
+        request_id: 'issue-1395-diag-flag-waived',
+        total_cost: 0.012,
+        actual_cost: 0,
+        account_stats_cost: 0.05,
+        owner_cost: 0.075,
+        diag_flags: 1 << 1, // DIAG_FLAG.ZERO_OUTPUT_WAIVED
+      },
+      {
+        ...baseImageRow,
+        billing_mode: 'per_request',
+        image_count: 0,
+        request_id: 'issue-1395-independent-tool',
+        inbound_endpoint: '/v1/tools/search',
+        rate_multiplier: 1,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_tokens: 0,
+        cache_read_tokens: 0,
+        total_cost: 0.01,
+        actual_cost: 0.01,
+        account_stats_cost: 0.02,
+        account_rate_multiplier: 0.5,
+        is_self_operated: true,
+        owner_cost: 0.01,
+      },
+    ]
+    for (const row of suppressedRows) {
+      const adminSuppressed = mount(UsageTable, {
+        props: { data: [row] as never, loading: false, columns: [], showAccountBilling: true },
+        global: { stubs },
+      })
+      const adminTriggers = adminSuppressed.findAll('.group.relative')
+      await adminTriggers[adminTriggers.length - 1].trigger('click')
+      await nextTick()
+      expect(adminSuppressed.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+      adminSuppressed.unmount()
+
+      const subsiteSuppressed = mount(UsageTable, {
+        props: {
+          data: [row] as never,
+          loading: false,
+          columns: [],
+          showAccountBilling: false,
+          ownerCostLabel: 'Cost',
+        },
+        global: { stubs },
+      })
+      const subsiteTriggers = subsiteSuppressed.findAll('.group.relative')
+      await subsiteTriggers[subsiteTriggers.length - 1].trigger('click')
+      await nextTick()
+      expect(subsiteSuppressed.find('[data-testid="usage-account-stats-base"]').exists()).toBe(false)
+      expect(subsiteSuppressed.find('[data-testid="usage-tooltip-owner-cost-hint"]').exists()).toBe(false)
+      subsiteSuppressed.unmount()
+    }
+  })
+
+  it('delays hover open by 250ms and keeps cost popover open during 200ms leave buffer', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(UsageTable, {
+        props: { data: [baseImageRow as never], loading: false, columns: [] },
+        global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+      })
+      const trigger = wrapper.findAll('.group.relative')[0]!
+      await trigger.trigger('mouseenter')
+      expect(wrapper.find('.usage-cost-tooltip').exists()).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(250)
+      await nextTick()
+      expect(wrapper.find('.usage-cost-tooltip').exists()).toBe(true)
+
+      await trigger.trigger('mouseleave')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(wrapper.find('.usage-cost-tooltip').exists()).toBe(true)
+
+      await wrapper.get('.usage-cost-tooltip').trigger('mouseenter')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(wrapper.find('.usage-cost-tooltip').exists()).toBe(true)
+
+      await wrapper.get('.usage-cost-tooltip').trigger('mouseleave')
+      await vi.advanceTimersByTimeAsync(220)
+      await nextTick()
+      expect(wrapper.find('.usage-cost-tooltip').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows inflightReceiving placeholder for inflight rows with blank model and dash for settled rows', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...baseImageRow, request_id: 'inflight-empty-model', inflight: true, model: '' },
+          { ...baseImageRow, request_id: 'inflight-space-model', inflight: true, model: '   ' },
+          { ...baseImageRow, request_id: 'settled-empty-model', inflight: false, model: '' },
+          { ...baseImageRow, request_id: 'inflight-named-model', inflight: true, model: 'deepseek-v4.1-flash' },
+        ] as never,
+        loading: false,
+        columns: [],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    const fallbacks = wrapper.findAll('[data-testid="usage-model-fallback"]')
+    expect(fallbacks).toHaveLength(3)
+    expect(fallbacks[0].text()).toBe('Receiving request')
+    expect(fallbacks[0].classes()).toContain('text-dimmed')
+    expect(fallbacks[1].text()).toBe('Receiving request')
+    expect(fallbacks[2].text()).toBe('-')
+    expect(wrapper.text()).toContain('deepseek-v4.1-flash')
     wrapper.unmount()
   })
 })

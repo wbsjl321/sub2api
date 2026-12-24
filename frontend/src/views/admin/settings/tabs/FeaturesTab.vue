@@ -393,7 +393,7 @@
                       size="xs"
                       color="neutral"
                       variant="outline"
-                      icon="i-lucide-banknote-arrow-up"
+                      icon="i-kubai-banknote"
                       :label="t('admin.settings.features.affiliate.openWithdrawalsReview')"
                       data-testid="settings-open-affiliate-withdrawals-btn"
                       @click="goToAffiliateWithdrawals"
@@ -428,6 +428,20 @@
                       <span class="text-sm text-dimmed">$</span>
                     </template>
                   </UInput>
+                </template>
+              </SettingRow>
+              <SettingRow
+                v-if="form.affiliate_withdrawal_enabled"
+                :label="t('admin.settings.features.affiliate.withdrawalAutoApprove')"
+                :hint="t('admin.settings.features.affiliate.withdrawalAutoApproveHint')"
+                :on="Boolean(form.affiliate_withdrawal_auto_approve)"
+                :in-summary="false">
+                <template #control>
+                  <Toggle
+                    :model-value="Boolean(form.affiliate_withdrawal_auto_approve)"
+                    data-testid="settings-affiliate-withdrawal-auto-approve-toggle"
+                    @update:model-value="form.affiliate_withdrawal_auto_approve = $event"
+                  />
                 </template>
               </SettingRow>
               <!-- 专属用户管理 -->
@@ -499,7 +513,7 @@
                 <template #actions-cell="{ row }">
                   <div class="flex items-center gap-1">
                     <UButton
-                      icon="i-lucide-pencil"
+                      icon="i-kubai-pencil"
                       color="neutral"
                       variant="ghost"
                       size="sm"
@@ -508,7 +522,7 @@
                       @click="openAffiliateModal(row.original)"
                     />
                     <UButton
-                      icon="i-lucide-trash-2"
+                      icon="i-kubai-trash"
                       color="error"
                       variant="ghost"
                       size="sm"

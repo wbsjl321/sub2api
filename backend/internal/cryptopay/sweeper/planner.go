@@ -50,6 +50,10 @@ type Config struct {
 	// (SOL/ETH/BNB/POL/XPL/OKB) so min_per_address and plan.TotalUSD evaluate
 	// native balances in USD instead of 1 coin == $1. Fails closed when absent.
 	NativePriceUSD NativePriceLookup
+	// ForwarderEnabled reports whether Mode 3 CREATE2 forwarder sweeping is active,
+	// allowing GasBudgetCoversGasFloor and Mode 3 gas budget sizing to account for
+	// CREATE2 hub deployment + sweep gas costs.
+	ForwarderEnabled bool
 }
 
 // NativePriceLookup returns the USD price of chain's native coin.
@@ -266,9 +270,20 @@ func (p *Planner) BuildPlan(ctx context.Context) (*Plan, error) {
 	// gas reserve) may be swept.
 	sortNativeLast(plan.Entries)
 	if plan.TotalUSD < p.config.GlobalThreshold {
-		// Below the global trigger: report the would-be plan but mark it
-		// empty so nothing executes.
-		plan.Entries = nil
+		// Mode 1 HD EOA sweeps wait for the global trigger to amortize gas top-ups,
+		// while Mode 3 CREATE2 forwarder entries are independently gated by their
+		// per-address >= $1.00 floor, 25% gas profitability cap, cooldown, and 24h cap.
+		kept := plan.Entries[:0]
+		for _, entry := range plan.Entries {
+			if entry.AddressKind == "create2_forwarder" {
+				kept = append(kept, entry)
+			}
+		}
+		if len(kept) == 0 {
+			plan.Entries = nil
+		} else {
+			plan.Entries = kept
+		}
 	}
 	return plan, nil
 }
@@ -339,6 +354,25 @@ func (p *Planner) buildChainPlan(ctx context.Context, chain string, minAmount fl
 		isFwd, fwdErr := p.isForwarderBalance(ctx, chain, balance.DerivationIndex, balance.Address)
 		if fwdErr != nil {
 			return nil, 0, fmt.Errorf("resolve forwarder address kind %s/%s: %w", chain, balance.Address, fwdErr)
+		}
+		if isFwd {
+			if usdValue < effectiveForwarderMinUSD(p.config, chain) {
+				continue
+			}
+			if p.forwarder != nil {
+				if p.forwarder.inAddressCooldown(chain, balance.Address) || p.forwarder.dailyCapReached(chain) {
+					continue
+				}
+			}
+			if gasPrice != nil && p.config.NativePriceUSD != nil {
+				// Use the same 1.25x buffered gas limit the executor uses so the
+				// planner does not create planned jobs that execution immediately defers.
+				estFee := forwarderBufferedFeeEstimate(chain, gasPrice)
+				nativeUSD, priceErr := lookupNativeUSD()
+				if priceErr != nil || !forwarderFeeProfitable(estFee, nativeUSD, usdValue) {
+					continue
+				}
+			}
 		}
 		if isNativeToken(balance.Token) && !isSolanaChain(chain) && !isFwd {
 			// A native EVM sweep must leave the fee behind, so anything at or

@@ -440,8 +440,11 @@ export default {
     lastUsedIP: 'Last Used IP',
     useKey: 'Use Key',
     agentGuide: 'Agent setup guide',
+    providerNoAvailableGroup: 'No available group',
     useKeyModal: {
       title: 'Use API Key',
+      clientTabsAria: 'Client',
+      shellTabsAria: 'Shell environment',
       description:
         'Add the following environment variables to your terminal profile or run directly in terminal to configure API access.',
       copy: 'Copy',
@@ -793,6 +796,7 @@ export default {
     inflightLoadFailed: 'Could not load in-flight requests. Use the refresh button above to retry.',
     inflightScheduling: 'Waiting for an account',
     inflightGroupPending: 'Waiting for a group',
+    inflightReceiving: 'Receiving request',
     requestIdPlaceholder: 'Enter Request ID...',
     inflightRunningHint: 'Still running. Duration and cost update when you refresh.',
     inflightElapsed: 'Elapsed',
@@ -812,7 +816,7 @@ export default {
     allCompactionTypes: 'All Requests',
     compactionOnly: 'Compaction Only',
     cyber: 'Cyber',
-    claudeRefusal: 'Claude policy refusal',
+    claudeRefusal: 'Policy refusal',
     upstreamZeroOutput: 'Upstream zero output',
     live: 'Live',
     unknown: 'Unknown',
@@ -868,6 +872,9 @@ export default {
     originalStandard: 'Original (Standard price)',
     upstreamCost: 'Upstream cost',
     upstreamCostHint: 'Upstream tier price actually charged; reconciliation only',
+    accountStatsBase: 'Account stats base',
+    accountStatsBaseHint: 'May reflect custom account stats rules, model pricing file defaults, or 1x tool surcharge splitting (differs from standard cost). If not enabled yet, turn on "Apply Pricing to Account Stats" on the channel to use channel model pricing.',
+    ownerCostStatsPricingHint: 'May reflect custom rules, model reference pricing, or 1x tool surcharge splitting (differs from standard cost). If not enabled yet, turn on "Apply Pricing to Account Stats" on the channel to use channel model pricing.',
     billed: 'Billed',
     noRecords: 'No usage records found. Try adjusting your filters.',
     failedToLoad: 'Failed to load usage logs',
@@ -1087,10 +1094,15 @@ export default {
     filters: {
       platformLabel: 'Platform',
       groupLabel: 'Group',
+      allGroups: 'All groups',
       rateLabel: 'Rate',
+      allRates: 'All rates',
       modelLabel: 'Model',
       searchPlaceholder: 'Search models',
-      all: 'All'
+      all: 'All',
+      resetFilters: 'Reset filters',
+      clearFilters: 'Clear filters',
+      autoRelaxedHint: 'Conflicting filter automatically reset to All'
     },
     badges: {
       exclusive: 'Exclusive',
