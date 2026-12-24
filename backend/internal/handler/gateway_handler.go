@@ -2224,10 +2224,14 @@ func mergeModelIDs(primary, secondary []string) []string {
 			if model == "" {
 				continue
 			}
-			if _, ok := seen[model]; ok {
+			// Mapping keys are case-sensitive on the wire but model IDs are not
+			// case-significant to clients; case-only variants otherwise leak out as
+			// duplicate entries in /v1/models (seen with Deepseek-V4.1-Flash).
+			key := strings.ToLower(model)
+			if _, ok := seen[key]; ok {
 				continue
 			}
-			seen[model] = struct{}{}
+			seen[key] = struct{}{}
 			merged = append(merged, model)
 		}
 	}

@@ -465,6 +465,28 @@ func FindUsersByNormalizedEmailSQL(ctx context.Context, exec UserSQLExecutor, em
 	return QueryUsersSQL(ctx, exec, query, arg)
 }
 
+// FindUsersByNormalizedUsernameSQL finds users matching LOWER(TRIM(username)) = LOWER(TRIM($1))
+// (or exact username = $1 when blank), ordered by id ASC and honoring mixins.IsSkipSoftDelete(ctx).
+func FindUsersByNormalizedUsernameSQL(ctx context.Context, exec UserSQLExecutor, username string) ([]*User, error) {
+	normalized := strings.ToLower(strings.TrimSpace(username))
+	var (
+		where string
+		arg   string
+	)
+	if normalized == "" {
+		where = `username = $1`
+		arg = username
+	} else {
+		where = `LOWER(TRIM(username)) = $1`
+		arg = normalized
+	}
+	if sd := userSQLSoftDeleteClause(ctx, ""); sd != "" {
+		where += ` AND ` + sd
+	}
+	query := `SELECT ` + UserSQLColumns + ` FROM users WHERE ` + where + ` ORDER BY id ASC`
+	return QueryUsersSQL(ctx, exec, query, arg)
+}
+
 var (
 	userCreateHookMu sync.RWMutex
 	userCreateHook   func(ctx context.Context, u *User) error

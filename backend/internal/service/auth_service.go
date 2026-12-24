@@ -926,10 +926,32 @@ func loginTimingDummyHash() []byte {
 	return loginTimingDummyHashValue
 }
 
+// findUserByIdentifier resolves the identifier typed on the login / forgot-password
+// form. Email stays the primary lookup; when no email matches, a username match is
+// accepted as a fallback. The username lookup is discovered via an optional interface
+// so repository test doubles that only implement GetByEmail keep compiling.
+func (s *AuthService) findUserByIdentifier(ctx context.Context, identifier string) (*User, error) {
+	identifier = strings.TrimSpace(identifier)
+	user, err := s.userRepo.GetByEmail(ctx, identifier)
+	if err == nil {
+		return user, nil
+	}
+	if !errors.Is(err, ErrUserNotFound) {
+		return nil, err
+	}
+	lookup, ok := s.userRepo.(interface {
+		GetByUsername(ctx context.Context, username string) (*User, error)
+	})
+	if !ok {
+		return nil, ErrUserNotFound
+	}
+	return lookup.GetByUsername(ctx, identifier)
+}
+
 // Login 用户登录，返回JWT token
 func (s *AuthService) Login(ctx context.Context, email, password string) (string, *User, error) {
-	// 查找用户
-	user, err := s.userRepo.GetByEmail(ctx, email)
+	// 查找用户（邮箱优先，未命中时按 username 兜底）
+	user, err := s.findUserByIdentifier(ctx, email)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			// 防时序枚举：账号不存在时也执行一次与真实校验等成本的 bcrypt，
@@ -2028,7 +2050,7 @@ func (s *AuthService) IsPasswordResetEnabled(ctx context.Context) bool {
 // shouldProceed is false when we should silently return success (to prevent enumeration)
 func (s *AuthService) preparePasswordResetWithSubsite(ctx context.Context, email, frontendBaseURL string) (string, string, *SubsiteTenant, bool) {
 	// Check if user exists (but don't reveal this to the caller)
-	user, err := s.userRepo.GetByEmail(ctx, email)
+	user, err := s.findUserByIdentifier(ctx, email)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			// Security: Log but don't reveal that user doesn't exist
@@ -2119,7 +2141,14 @@ func (s *AuthService) RequestPasswordResetAsync(ctx context.Context, email, fron
 		return ErrServiceUnavailable
 	}
 
-	siteName, resetURL, subsiteTenant, shouldProceed := s.preparePasswordResetWithSubsite(ctx, email, frontendBaseURL)
+	// Resolve username identifiers to the account's real email so the reset link and
+	// token are bound to the mailbox we can actually send to.
+	resetEmail := strings.TrimSpace(email)
+	if user, lookupErr := s.findUserByIdentifier(ctx, email); lookupErr == nil && user != nil {
+		resetEmail = user.Email
+	}
+
+	siteName, resetURL, subsiteTenant, shouldProceed := s.preparePasswordResetWithSubsite(ctx, resetEmail, frontendBaseURL)
 	if !shouldProceed {
 		return nil // Silent success to prevent enumeration
 	}
@@ -2129,12 +2158,12 @@ func (s *AuthService) RequestPasswordResetAsync(ctx context.Context, email, fron
 		subsiteID = subsiteTenant.ID
 	}
 
-	if err := s.emailQueueService.EnqueuePasswordResetWithSubsite(subsiteID, email, siteName, resetURL, subemail.FirstEmailLocale(locale)); err != nil {
-		logger.LegacyPrintf("service.auth", "[Auth] Failed to enqueue password reset email for %s: %v", email, err)
+	if err := s.emailQueueService.EnqueuePasswordResetWithSubsite(subsiteID, resetEmail, siteName, resetURL, subemail.FirstEmailLocale(locale)); err != nil {
+		logger.LegacyPrintf("service.auth", "[Auth] Failed to enqueue password reset email for %s: %v", logredact.MaskEmail(resetEmail), err)
 		return nil // Silent success to prevent enumeration
 	}
 
-	logger.LegacyPrintf("service.auth", "[Auth] Password reset email enqueued for: %s", logredact.MaskEmail(email))
+	logger.LegacyPrintf("service.auth", "[Auth] Password reset email enqueued for: %s", logredact.MaskEmail(resetEmail))
 	return nil
 }
 

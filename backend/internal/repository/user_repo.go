@@ -277,6 +277,33 @@ func (r *userRepository) GetByEmail(ctx context.Context, email string) (*service
 	return out, nil
 }
 
+// GetByUsername resolves a username with the same normalized, soft-delete-aware
+// matching as GetByEmail. It is intentionally not added to the UserRepository
+// interface so test doubles that only implement GetByEmail keep compiling;
+// AuthService discovers it through an optional interface.
+func (r *userRepository) GetByUsername(ctx context.Context, username string) (*service.User, error) {
+	matches, err := service.FindUsersByNormalizedUsernameSQL(ctx, clientFromContext(ctx, r.client), username)
+	if err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
+		return nil, service.ErrUserNotFound
+	}
+	if len(matches) > 1 {
+		return nil, fmt.Errorf("normalized username lookup matched multiple users for %q", strings.TrimSpace(username))
+	}
+	out := matches[0]
+
+	groups, err := r.loadAllowedGroups(ctx, []int64{out.ID})
+	if err != nil {
+		return nil, err
+	}
+	if v, ok := groups[out.ID]; ok {
+		out.AllowedGroups = v
+	}
+	return out, nil
+}
+
 func (r *userRepository) Update(ctx context.Context, userIn *service.User, fields service.UserUpdateFields) error {
 	if userIn == nil {
 		return nil
