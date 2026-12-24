@@ -389,6 +389,7 @@ type Service struct {
 	// loaded strictly from CRYPTO_FORWARDER_OPERATOR_KEY (independent of Shamir vault).
 	forwarderSigner    *forwarder.OperatorSigner
 	forwarderRuntime   *sweeper.ForwarderRuntime
+	forwarderStatus    forwarderStatusCache
 	forwarderSweepOnce sync.Once
 	forwarderSweepCh   chan struct{}
 }
@@ -490,6 +491,7 @@ func NewService(
 		s.depositNetworkStatus = newDepositNetworkMonitor(redisNetworkStatusStore{rdb: opt.StatusRedis.WithTimeout(depositNetworkIOTimeout)}, time.Now)
 	}
 	s.wallet.EnableSecurityMonitoring()
+	s.wallet.SetSecurityObserverOnly(!mode.InstanceEnabled())
 	s.wallet.SetForwarderAddressValidator(s.validateForwarderAddress)
 	s.wallet.SetForwarderOutflowAuthorizer(s.authorizeForwarderOutflow)
 	s.hotResolver = &hotAddressResolver{svc: s}
@@ -582,6 +584,9 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 	//                    local work so a shared database is not scanned twice.
 	// A host that delegates scanning still answers deposit-address and history
 	// requests, so the deployment gate must not be folded into cfg.Enabled.
+	if s.wallet != nil {
+		s.wallet.SetSecurityObserverOnly(!mode.InstanceEnabled())
+	}
 	hdEnabled := cfg.Enabled
 	if hdEnabled && !mode.ReadOnly() {
 		guardCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -590,6 +595,7 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 		if guardErr != nil {
 			hdEnabled = false
 			slog.Error("[cryptopay] channel paused by wallet security guard",
+				"observer_only", s.isSecurityObserverOnly(),
 				"error", rpc.SanitizeNodeMessage(guardErr.Error()))
 		}
 	}
@@ -624,7 +630,7 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 	existingUSDTRate := s.usdtRate
 	s.mu.RUnlock()
 	okxEndpoint := strings.TrimSpace(cfg.OKXC2CPriceURL)
-	if okxEndpoint == "" {
+	if okxEndpoint == "" || okxEndpoint == usdtrate.LegacyDefaultOKXC2CURL {
 		okxEndpoint = usdtrate.DefaultOKXC2CURL
 	}
 	binanceEndpoint := strings.TrimSpace(cfg.BinanceC2CPriceURL)
@@ -716,6 +722,7 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 		if err := s.wallet.SetSolanaDestination(cfg.HotWalletSolana); err != nil {
 			slog.Error("[cryptopay] invalid solana wallet destination", "error", err)
 		}
+		s.wallet.SetForwarderEnabled(cfg.EVMForwarderEnabled() && validEVMAddress(cfg.EVMForwarder.Treasury))
 		// Disabling proactive jobs must not disable an authenticated manual sweep.
 		// Read-only deployments still refuse both signing and wallet mutations.
 		s.wallet.SetEnabled(hdScanEnabled && !mode.ReadOnly())
@@ -738,6 +745,7 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 	} else {
 		s.pools = map[string]*rpc.Pool{}
 	}
+	s.forwarderStatus.invalidateForConfig(cfg, s.pools)
 
 	if !scanEnabled {
 		s.executor = nil
@@ -973,7 +981,7 @@ func (s *Service) applyConfigLocked(ctx context.Context, cfg CryptoConfig, finge
 	var nativePriceLookup sweeper.NativePriceLookup
 	if priceProvider != nil {
 		nativePriceLookup = func(ctx context.Context, chain string) (float64, error) {
-			q, qErr := priceProvider.Quote(ctx, chain)
+			q, qErr := priceProvider.QuoteGas(ctx, chain)
 			if qErr != nil {
 				return 0, qErr
 			}
@@ -2366,7 +2374,7 @@ func (s *Service) liveUSDTRateProvider(cfg CryptoConfig) *usdtrate.Provider {
 		return nil
 	}
 	okxEndpoint := strings.TrimSpace(cfg.OKXC2CPriceURL)
-	if okxEndpoint == "" {
+	if okxEndpoint == "" || okxEndpoint == usdtrate.LegacyDefaultOKXC2CURL {
 		okxEndpoint = usdtrate.DefaultOKXC2CURL
 	}
 	binanceEndpoint := strings.TrimSpace(cfg.BinanceC2CPriceURL)
@@ -2385,7 +2393,7 @@ func (s *Service) liveUSDTRateProvider(cfg CryptoConfig) *usdtrate.Provider {
 		return s.usdtRate
 	}
 	currentOKX := strings.TrimSpace(s.config.OKXC2CPriceURL)
-	if currentOKX == "" {
+	if currentOKX == "" || currentOKX == usdtrate.LegacyDefaultOKXC2CURL {
 		currentOKX = usdtrate.DefaultOKXC2CURL
 	}
 	currentBinance := strings.TrimSpace(s.config.BinanceC2CPriceURL)

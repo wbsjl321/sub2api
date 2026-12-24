@@ -16,10 +16,27 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/cryptopay/addresses"
+	"github.com/Wei-Shaw/sub2api/internal/cryptopay/forwarder"
 	"github.com/Wei-Shaw/sub2api/internal/cryptopay/mode"
+	"github.com/ethereum/go-ethereum/common"
 )
 
 const settingSecurity = "crypto.wallet.security.v1"
+
+// securityRowVersionQuery probes only the heap tuple metadata of
+// crypto.wallet.security.v1 without decompressing the ~2.66MB TOAST payload.
+const securityRowVersionQuery = `SELECT COALESCE(updated_at::text || ':' || xmin::text, '') FROM settings WHERE key = $1`
+
+// securityRowValueAndVersionQuery atomically fetches both the authenticated
+// snapshot payload and its heap tuple version from the same PostgreSQL MVCC
+// snapshot so cold-start and locked-state Status() calls can populate
+// securityStatusCache without a cross-commit race.
+const securityRowValueAndVersionQuery = `SELECT value, COALESCE(updated_at::text || ':' || xmin::text, '') FROM settings WHERE key = $1`
+
+type securityStatusCacheEntry struct {
+	version string
+	status  SecurityStatus
+}
 
 // securityDigestVerifyInterval bounds how long CheckSecurity may rely on the
 // lightweight metadata probe before forcing a full canonical SHA-256 digest
@@ -81,13 +98,16 @@ const securityMetadataQuery = `SELECT
 // securityDigestQuery computes canonical SHA-256 digests inside PostgreSQL for:
 //   - the vault ciphertext setting,
 //   - the authenticated security snapshot setting,
-//   - every row and identity column of crypto_address_pool, and
+//   - every row, identity column, and forwarder metadata column of crypto_address_pool, and
 //   - every row and identity column of deposit_addresses.
 //
 // Each row uses length-prefixed fields in deterministic C-collation order matching
-// computeAddressDigest in Go byte-for-byte, so in-place address tampering or
-// swapping assignments between rows changes the digest immediately while still
-// returning only four 64-byte hex strings (zero Go row allocations on steady state).
+// computeAddressDigest in Go byte-for-byte, so in-place address or forwarder
+// metadata tampering (address_kind, forwarder_salt, forwarder_hub,
+// forwarder_init_code_hash) or swapping assignments between rows changes the
+// digest immediately while still returning only four 64-byte hex strings (zero
+// Go row allocations on steady state). This digest is strictly in-memory and is
+// never persisted into crypto.wallet.security.v1.
 const securityDigestQuery = `SELECT
 	COALESCE((SELECT encode(sha256(convert_to(value, 'UTF8')), 'hex') FROM settings WHERE key = $1), ''),
 	COALESCE((SELECT encode(sha256(convert_to(value, 'UTF8')), 'hex') FROM settings WHERE key = $2), ''),
@@ -95,7 +115,11 @@ const securityDigestQuery = `SELECT
 		id::text || ':' || derivation_index::text || ':' ||
 		octet_length(chain_family)::text || ':' || chain_family || ':' ||
 		octet_length(CASE WHEN chain_family = 'evm' THEN lower(address) ELSE address END)::text || ':' ||
-		CASE WHEN chain_family = 'evm' THEN lower(address) ELSE address END,
+		CASE WHEN chain_family = 'evm' THEN lower(address) ELSE address END || ':' ||
+		octet_length(COALESCE(address_kind, 'hd_eoa'))::text || ':' || COALESCE(address_kind, 'hd_eoa') || ':' ||
+		octet_length(COALESCE(forwarder_salt, ''))::text || ':' || COALESCE(forwarder_salt, '') || ':' ||
+		octet_length(COALESCE(forwarder_hub, ''))::text || ':' || COALESCE(forwarder_hub, '') || ':' ||
+		octet_length(COALESCE(forwarder_init_code_hash, ''))::text || ':' || COALESCE(forwarder_init_code_hash, ''),
 		E'\n' ORDER BY
 			id ASC,
 			derivation_index ASC,
@@ -116,12 +140,23 @@ const securityDigestQuery = `SELECT
 			(CASE WHEN chain IN ('ethereum','bsc','polygon','plasma','arbitrum','base','xlayer') THEN lower(address) ELSE address END) COLLATE "C" ASC
 	), ''), 'UTF8')), 'hex') FROM deposit_addresses)`
 
+type poolForwarderMeta struct {
+	AddressKind  string
+	Salt         string
+	Hub          string
+	InitCodeHash string
+}
+
 func sha256Hex(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
 
-func computeAddressDigest(assignments, pool map[string]addressSnapshot) securityAddressDigest {
+func computeAddressDigest(assignments, pool map[string]addressSnapshot, poolMeta ...map[string]poolForwarderMeta) securityAddressDigest {
+	var metaByKey map[string]poolForwarderMeta
+	if len(poolMeta) > 0 {
+		metaByKey = poolMeta[0]
+	}
 	poolRows := make([]addressSnapshot, 0, len(pool))
 	for _, row := range pool {
 		poolRows = append(poolRows, row)
@@ -139,8 +174,19 @@ func computeAddressDigest(assignments, pool map[string]addressSnapshot) security
 		if i > 0 {
 			_, _ = poolHash.Write([]byte{'\n'})
 		}
-		_, _ = fmt.Fprintf(poolHash, "%d:%d:%d:%s:%d:%s",
-			row.ID, row.Index, len(row.Family), row.Family, len(row.Address), row.Address)
+		meta := metaByKey[poolSnapshotKey(row.Index, row.Family)]
+		kind := meta.AddressKind
+		if kind == "" {
+			kind = addresses.AddressKindHDEOA
+		}
+		_, _ = fmt.Fprintf(poolHash, "%d:%d:%d:%s:%d:%s:%d:%s:%d:%s:%d:%s:%d:%s",
+			row.ID, row.Index,
+			len(row.Family), row.Family,
+			len(row.Address), row.Address,
+			len(kind), kind,
+			len(meta.Salt), meta.Salt,
+			len(meta.Hub), meta.Hub,
+			len(meta.InitCodeHash), meta.InitCodeHash)
 	}
 
 	assignRows := make([]addressSnapshot, 0, len(assignments))
@@ -231,13 +277,27 @@ func (m *Manager) now() time.Time {
 }
 
 func (m *Manager) invalidateSecurityCacheLocked() {
+	m.securityEpoch++
 	m.securityFastCache.Store(nil)
+	m.securityStatusCache.Store(nil)
 	m.decodedSecurityHash = [32]byte{}
 	m.decodedSecurityState = nil
 }
 
+func (m *Manager) failClosedIncompatibleLocked() {
+	m.invalidateSecurityCacheLocked()
+	m.revokeSigningGrants()
+	m.localIncompatibleReason = "security_schema_incompatible"
+	m.securityStatus = unavailableSecurityStatus("security_schema_incompatible")
+}
+
 // ErrSecurityLocked means both signing and new deposit addresses are suspended.
 var ErrSecurityLocked = errors.New("wallet security lock is active; operator review is required")
+
+// ErrIncompatibleSecuritySchema means shared PostgreSQL holds a newer security
+// snapshot version or address_kind that this binary does not recognize.
+// Callers must fail closed locally without poisoning shared PostgreSQL state.
+var ErrIncompatibleSecuritySchema = errors.New("wallet security schema or address_kind requires a newer binary")
 
 // SecurityStatus describes the persistent incident gate without revealing keys.
 type SecurityStatus struct {
@@ -347,7 +407,15 @@ func (m *Manager) decodeSecurity(raw string) (*securityState, error) {
 		return nil, ErrSecurityLocked
 	}
 	var state securityState
-	if json.Unmarshal(envelope.Payload, &state) != nil || state.Version != 1 || state.Assignments == nil || state.Pool == nil {
+	if json.Unmarshal(envelope.Payload, &state) != nil {
+		return nil, ErrSecurityLocked
+	}
+	if state.Version > 1 {
+		// HMAC already passed with our installation masterKey, so a higher
+		// schema version was written by a newer binary rather than tampered.
+		return nil, fmt.Errorf("%w: snapshot version %d", ErrIncompatibleSecuritySchema, state.Version)
+	}
+	if state.Version != 1 || state.Assignments == nil || state.Pool == nil {
 		return nil, ErrSecurityLocked
 	}
 	if state.Acknowledged == nil {
@@ -411,7 +479,7 @@ func (m *Manager) loadSecurityReadOnly(ctx context.Context, tx *sql.Tx, lock str
 }
 
 func (m *Manager) storeSecurityRaw(ctx context.Context, tx *sql.Tx, state *securityState) (string, error) {
-	m.securityFastCache.Store(nil)
+	m.invalidateSecurityCacheLocked()
 	raw, err := m.encodeSecurity(state)
 	if err != nil {
 		return "", ErrVaultUnavailable
@@ -442,6 +510,75 @@ func rotatedSnapshotKey(userID int64, family string, id int64) string {
 }
 func poolSnapshotKey(index int64, family string) string { return fmt.Sprintf("%s:%d", family, index) }
 
+func isCanonicalEVMHexAddress(raw string) bool {
+	if len(raw) != 42 || (!strings.HasPrefix(raw, "0x") && !strings.HasPrefix(raw, "0X")) {
+		return false
+	}
+	if !common.IsHexAddress(raw) {
+		return false
+	}
+	return common.HexToAddress(raw) != (common.Address{})
+}
+
+func isCanonicalBytes32Hex(raw string) bool {
+	if len(raw) != 66 || (!strings.HasPrefix(raw, "0x") && !strings.HasPrefix(raw, "0X")) {
+		return false
+	}
+	decoded, err := hex.DecodeString(raw[2:])
+	if err != nil || len(decoded) != 32 {
+		return false
+	}
+	for _, b := range decoded {
+		if b != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) validatePoolForwarderMetadata(row addressSnapshot, meta poolForwarderMeta) error {
+	kind := meta.AddressKind
+	if kind == "" {
+		kind = addresses.AddressKindHDEOA
+	}
+	switch kind {
+	case addresses.AddressKindCreate2Forwarder:
+		if row.ID <= 0 || row.Index < 0 || row.Index >= 1<<31 || row.Family != addresses.FamilyEVM {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		if !isCanonicalEVMHexAddress(meta.Hub) || !isCanonicalBytes32Hex(meta.Salt) || !isCanonicalBytes32Hex(meta.InitCodeHash) {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		expectedSalt := forwarder.SaltFromIndex(uint64(row.Index))
+		if !strings.EqualFold(meta.Salt, expectedSalt.Hex()) {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		hub := common.HexToAddress(meta.Hub)
+		initHash := common.HexToHash(meta.InitCodeHash)
+		predicted := forwarder.PredictDepositAddress(hub, expectedSalt, initHash)
+		if !strings.EqualFold(predicted.Hex(), row.Address) {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		if m.forwarderAddressValidator == nil || !m.forwarderAddressValidator(row.Index, row.Address) {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		return nil
+	case addresses.AddressKindHDEOA:
+		if meta.Salt != "" || meta.Hub != "" || meta.InitCodeHash != "" {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		// Catch DB-level address_kind downgrade (create2_forwarder -> hd_eoa)
+		// even in seedless locked-vault mode without needing HD seeds.
+		if row.Family == addresses.FamilyEVM && row.Index >= 0 &&
+			m.forwarderAddressValidator != nil && m.forwarderAddressValidator(row.Index, row.Address) {
+			return errors.New("deposit_pool_derivation_mismatch")
+		}
+		return nil
+	default:
+		return errors.New("deposit_pool_derivation_mismatch")
+	}
+}
+
 func (m *Manager) validateForwarderSnapshotAddress(row addressSnapshot) error {
 	if row.ID <= 0 || row.Index < 0 || row.Index >= 1<<31 || row.Family != addresses.FamilyEVM {
 		return ErrDepositSeedMismatch
@@ -467,9 +604,6 @@ func (m *Manager) validateSnapshotAddress(row addressSnapshot, isForwarder bool)
 				return nil
 			}
 		}
-		if m.forwarderAddressValidator != nil && m.forwarderAddressValidator(row.Index, row.Address) {
-			return nil
-		}
 		return ErrDepositSeedMismatch
 	case addresses.FamilySolana:
 		if m.deposit == nil {
@@ -489,16 +623,25 @@ func (m *Manager) validateSnapshotAddress(row addressSnapshot, isForwarder bool)
 type loadedAddressSnapshots struct {
 	assignments     map[string]addressSnapshot
 	pool            map[string]addressSnapshot
+	poolMeta        map[string]poolForwarderMeta
 	forwarderAssign map[string]bool
 	forwarderPool   map[string]bool
 }
 
 func loadAddressSnapshots(ctx context.Context, tx *sql.Tx) (*loadedAddressSnapshots, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT 'pool', id, 0, chain_family, derivation_index, address, COALESCE(address_kind, 'hd_eoa') FROM crypto_address_pool
+	rows, err := tx.QueryContext(ctx, `SELECT 'pool', id, 0, chain_family, derivation_index, address,
+			COALESCE(address_kind, 'hd_eoa'),
+			COALESCE(forwarder_salt, ''),
+			COALESCE(forwarder_hub, ''),
+			COALESCE(forwarder_init_code_hash, '')
+		FROM crypto_address_pool
 		UNION ALL SELECT 'assignment', d.id, d.user_id,
 			CASE WHEN d.chain IN ('ethereum','bsc','polygon','plasma','arbitrum','base','xlayer') THEN 'evm' ELSE d.chain END,
 			d.derivation_index, d.address,
-			COALESCE(p.address_kind, 'hd_eoa')
+			COALESCE(p.address_kind, 'hd_eoa'),
+			COALESCE(p.forwarder_salt, ''),
+			COALESCE(p.forwarder_hub, ''),
+			COALESCE(p.forwarder_init_code_hash, '')
 		FROM deposit_addresses d
 		LEFT JOIN crypto_address_pool p
 			ON p.chain_family = CASE WHEN d.chain IN ('ethereum','bsc','polygon','plasma','arbitrum','base','xlayer') THEN 'evm' ELSE d.chain END
@@ -510,6 +653,7 @@ func loadAddressSnapshots(ctx context.Context, tx *sql.Tx) (*loadedAddressSnapsh
 	loaded := &loadedAddressSnapshots{
 		assignments:     map[string]addressSnapshot{},
 		pool:            map[string]addressSnapshot{},
+		poolMeta:        map[string]poolForwarderMeta{},
 		forwarderAssign: map[string]bool{},
 		forwarderPool:   map[string]bool{},
 	}
@@ -522,13 +666,13 @@ func loadAddressSnapshots(ctx context.Context, tx *sql.Tx) (*loadedAddressSnapsh
 		if len(rawAssigns)+len(loaded.pool) > 100000 {
 			return nil, ErrVaultUnavailable
 		}
-		var kind, addressKind string
+		var kind, addressKind, fwdSalt, fwdHub, fwdInitHash string
 		var row addressSnapshot
-		if rows.Scan(&kind, &row.ID, &row.UserID, &row.Family, &row.Index, &row.Address, &addressKind) != nil {
+		if rows.Scan(&kind, &row.ID, &row.UserID, &row.Family, &row.Index, &row.Address, &addressKind, &fwdSalt, &fwdHub, &fwdInitHash) != nil {
 			return nil, ErrVaultUnavailable
 		}
 		if addressKind != "" && addressKind != addresses.AddressKindHDEOA && addressKind != addresses.AddressKindCreate2Forwarder {
-			return nil, ErrDepositSeedMismatch
+			return nil, fmt.Errorf("%w: unknown address_kind %q", ErrIncompatibleSecuritySchema, addressKind)
 		}
 		isFwd := addressKind == addresses.AddressKindCreate2Forwarder
 		if row.Family == addresses.FamilyEVM {
@@ -540,6 +684,12 @@ func loadAddressSnapshots(ctx context.Context, tx *sql.Tx) (*loadedAddressSnapsh
 				return nil, ErrDepositSeedMismatch
 			}
 			loaded.pool[key] = row
+			loaded.poolMeta[key] = poolForwarderMeta{
+				AddressKind:  addressKind,
+				Salt:         fwdSalt,
+				Hub:          fwdHub,
+				InitCodeHash: fwdInitHash,
+			}
 			if isFwd {
 				loaded.forwarderPool[key] = true
 			}
@@ -603,8 +753,12 @@ func (m *Manager) compareAddressSnapshot(state *securityState, loaded *loadedAdd
 		if row.UserID <= 0 {
 			return errors.New("deposit_address_derivation_mismatch")
 		}
+		isFwd := loaded.forwarderAssign[key] || loaded.forwarderPool[poolSnapshotKey(row.Index, row.Family)]
+		if !isFwd && row.Family == addresses.FamilyEVM && row.Index >= 0 &&
+			m.forwarderAddressValidator != nil && m.forwarderAddressValidator(row.Index, row.Address) {
+			return errors.New("deposit_address_derivation_mismatch")
+		}
 		if _, ok := state.Assignments[key]; !ok {
-			isFwd := loaded.forwarderAssign[key] || loaded.forwarderPool[poolSnapshotKey(row.Index, row.Family)]
 			if isFwd {
 				// CREATE2 forwarder verification needs NO Shamir seed — always
 				// verify cryptographically even in seedless (locked v3) mode!
@@ -627,11 +781,16 @@ func (m *Manager) compareAddressSnapshot(state *securityState, loaded *loadedAdd
 		}
 	}
 	for key, row := range pool {
+		// Cryptographically verify forwarder metadata consistency on EVERY pool
+		// row (both existing v2.5.39 rows and newly inserted rows), working even
+		// in seedless locked-vault mode without modifying persisted JSON!
+		if err := m.validatePoolForwarderMetadata(row, loaded.poolMeta[key]); err != nil {
+			return err
+		}
 		if _, ok := state.Pool[key]; !ok {
 			isFwd := loaded.forwarderPool[key]
 			if isFwd {
-				// Always verify create2_forwarder pool rows before signing into
-				// the HMAC snapshot, even when the Shamir vault is locked.
+				// Already cryptographically verified by validatePoolForwarderMetadata above.
 				if err := m.validateForwarderSnapshotAddress(row); err != nil {
 					return errors.New("deposit_pool_derivation_mismatch")
 				}
@@ -650,6 +809,9 @@ func (m *Manager) compareAddressSnapshot(state *securityState, loaded *loadedAdd
 
 func (m *Manager) persistIncident(ctx context.Context, tx *sql.Tx, state *securityState, reason, chain, txHash string) error {
 	m.localIncident(reason, chain, txHash)
+	if m.SecurityObserverOnly() {
+		return ErrSecurityLocked
+	}
 	if state == nil {
 		state = emptySecurityState()
 	}
@@ -697,6 +859,7 @@ func (m *Manager) persistIncident(ctx context.Context, tx *sql.Tx, state *securi
 	}
 	m.securityStatus = securityView(state)
 	m.securityIncident = nil
+	m.securityEpoch++
 	return ErrSecurityLocked
 }
 
@@ -712,22 +875,12 @@ func (m *Manager) localIncident(reason, chain, txHash string) {
 	}
 }
 
-// CheckSecurity validates persistent snapshots. It runs on a five-second
-// scanner/background cadence, not on AI request hot paths. New rows are accepted
-// only after deterministic derivation; changing/deleting an old row locks.
-//
-// Steady-state fast path: after a full FOR UPDATE verification succeeds, we
-// cache the verified metadata (settings updated_at:xmin + address table
-// count/max id) and SHA-256 digests in-process. Within
-// securityDigestVerifyInterval, calls run only the lightweight metadata probe
-// (no TOAST read, no string_agg/sha256). Metadata changes or periodic
-// digest expiry run securityDigestQuery; any digest mismatch, error, local
-// incident, or full-interval expiry falls through to the authoritative full
-// FOR UPDATE check (fail-closed).
-func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
-	if err := mode.CheckWritable(); err != nil {
-		return SecurityStatus{}, err
-	}
+// ObserveSecurityLock verifies persisted security state and local derivation
+// invariants strictly read-only. It never acquires FOR UPDATE locks and never
+// writes crypto.wallet.security.v1 or crypto_signer_audit. Any remote lock,
+// local derivation mismatch, missing pin, or unrecognized schema/address_kind
+// fails closed locally only.
+func (m *Manager) ObserveSecurityLock(ctx context.Context) (SecurityStatus, error) {
 	m.mu.Lock()
 	if !m.securityEnabled {
 		m.mu.Unlock()
@@ -742,6 +895,7 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 	now := m.now()
 	currentSeedless := m.vaultVersion == 3 && !m.dataKeyUsable()
 	canFastPath := m.securityIncident == nil &&
+		m.localIncompatibleReason == "" &&
 		!m.securityStatus.Locked &&
 		m.securityStatus.Initialized &&
 		cached != nil &&
@@ -768,6 +922,200 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 				next.metadata = meta
 				next.digestVerifiedAt = now
 				if m.securityFastCache.CompareAndSwap(cached, &next) {
+					if meta.securityVersion != "" {
+						m.mu.Lock()
+						if m.securityFastCache.Load() == &next {
+							m.securityStatusCache.Store(&securityStatusCacheEntry{version: meta.securityVersion, status: next.status})
+						}
+						m.mu.Unlock()
+					}
+					return next.status, nil
+				}
+			} else if digestErr != nil {
+				m.securityFastCache.CompareAndSwap(cached, nil)
+			}
+			if ctx.Err() != nil {
+				return SecurityStatus{}, ErrVaultUnavailable
+			}
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.securityEnabled {
+		return SecurityStatus{}, nil
+	}
+	if m.db == nil || len(m.securityKey) != 32 {
+		return unavailableSecurityStatus("security_unavailable"), ErrVaultUnavailable
+	}
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SecurityStatus{}, ErrVaultUnavailable
+	}
+	defer func() { _ = tx.Rollback() }()
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, settingVault).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		m.invalidateSecurityCacheLocked()
+		return SecurityStatus{Enabled: true}, ErrWalletNotConfigured
+	}
+	if err != nil {
+		return SecurityStatus{}, ErrVaultUnavailable
+	}
+	seedless := false
+	if err = m.refreshContents(raw); err != nil {
+		if !errors.Is(err, ErrSignerShareRequired) {
+			m.invalidateSecurityCacheLocked()
+			return unavailableSecurityStatus("vault_unavailable"), err
+		}
+		seedless = true
+	}
+	state, securityRaw, found, err := m.loadSecurityRaw(ctx, tx, "")
+	if err != nil {
+		if errors.Is(err, ErrIncompatibleSecuritySchema) {
+			m.failClosedIncompatibleLocked()
+			return m.securityStatus, err
+		}
+		if errors.Is(err, ErrSecurityLocked) {
+			m.localIncident("security_snapshot_authentication_failed", "", "")
+			return m.securityStatus, ErrSecurityLocked
+		}
+		return SecurityStatus{}, err
+	}
+	if found && state.Locked {
+		m.invalidateSecurityCacheLocked()
+		m.revokeSigningGrants()
+		m.securityStatus = securityView(state)
+		return m.securityStatus, ErrSecurityLocked
+	}
+	if m.securityIncident != nil {
+		return m.securityStatus, ErrSecurityLocked
+	}
+	if !found {
+		if m.securityRegistered {
+			m.localIncident("security_snapshot_missing", "", "")
+			return m.securityStatus, ErrSecurityLocked
+		}
+		m.invalidateSecurityCacheLocked()
+		return SecurityStatus{Enabled: true}, ErrVaultUnavailable
+	}
+	loaded, err := loadAddressSnapshots(ctx, tx)
+	if err != nil {
+		if errors.Is(err, ErrIncompatibleSecuritySchema) {
+			m.failClosedIncompatibleLocked()
+			return m.securityStatus, err
+		}
+		if errors.Is(err, ErrDepositSeedMismatch) {
+			m.localIncident("deposit_address_derivation_mismatch", "", "")
+			return m.securityStatus, ErrSecurityLocked
+		}
+		return SecurityStatus{}, err
+	}
+	if cmpErr := m.compareAddressSnapshot(state, loaded, !seedless); cmpErr != nil {
+		m.localIncident(cmpErr.Error(), "", "")
+		return m.securityStatus, ErrSecurityLocked
+	}
+	var meta securityMetadata
+	if securityRaw != "" {
+		var metaErr error
+		meta, metaErr = querySnapshotMetadata(ctx, tx, loaded.assignments, loaded.pool)
+		if metaErr != nil {
+			return SecurityStatus{}, ErrVaultUnavailable
+		}
+	}
+	m.localIncompatibleReason = ""
+	m.securityStatus = securityView(state)
+	m.securityEpoch++
+	if securityRaw != "" {
+		verifiedAt := m.now()
+		m.decodedSecurityHash = sha256.Sum256([]byte(securityRaw))
+		m.decodedSecurityState = state
+		m.securityFastCache.Store(&securityFastCacheEntry{
+			metadata: meta,
+			digest: securityFullDigest{
+				vaultSHA256:    sha256Hex(raw),
+				securitySHA256: sha256Hex(securityRaw),
+				addresses:      computeAddressDigest(loaded.assignments, loaded.pool, loaded.poolMeta),
+			},
+			status:           m.securityStatus,
+			seedless:         seedless,
+			digestVerifiedAt: verifiedAt,
+			fullVerifiedAt:   verifiedAt,
+		})
+		if meta.securityVersion != "" {
+			m.securityStatusCache.Store(&securityStatusCacheEntry{version: meta.securityVersion, status: m.securityStatus})
+		}
+	}
+	return m.securityStatus, nil
+}
+
+// CheckSecurity validates persistent snapshots. It runs on a five-second
+// scanner/background cadence, not on AI request hot paths. New rows are accepted
+// only after deterministic derivation; changing/deleting an old row locks.
+//
+// Steady-state fast path: after a full FOR UPDATE verification succeeds, we
+// cache the verified metadata (settings updated_at:xmin + address table
+// count/max id) and SHA-256 digests in-process. Within
+// securityDigestVerifyInterval, calls run only the lightweight metadata probe
+// (no TOAST read, no string_agg/sha256). Metadata changes or periodic
+// digest expiry run securityDigestQuery; any digest mismatch, error, local
+// incident, or full-interval expiry falls through to the authoritative full
+// FOR UPDATE check (fail-closed).
+func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
+	if m.SecurityObserverOnly() {
+		return m.ObserveSecurityLock(ctx)
+	}
+	if err := mode.CheckWritable(); err != nil {
+		return SecurityStatus{}, err
+	}
+	m.mu.Lock()
+	if !m.securityEnabled {
+		m.mu.Unlock()
+		return SecurityStatus{}, nil
+	}
+	if m.db == nil || len(m.securityKey) != 32 {
+		m.mu.Unlock()
+		return unavailableSecurityStatus("security_unavailable"), ErrVaultUnavailable
+	}
+	db := m.db
+	cached := m.securityFastCache.Load()
+	now := m.now()
+	currentSeedless := m.vaultVersion == 3 && !m.dataKeyUsable()
+	canFastPath := m.securityIncident == nil &&
+		m.localIncompatibleReason == "" &&
+		!m.securityStatus.Locked &&
+		m.securityStatus.Initialized &&
+		cached != nil &&
+		!cached.status.Locked &&
+		cached.seedless == currentSeedless &&
+		now.Sub(cached.fullVerifiedAt) < securityFullVerifyInterval
+	m.mu.Unlock()
+
+	if canFastPath {
+		meta, metaErr := querySecurityMetadata(ctx, db)
+		if metaErr != nil {
+			m.securityFastCache.CompareAndSwap(cached, nil)
+			if ctx.Err() != nil {
+				return SecurityStatus{}, ErrVaultUnavailable
+			}
+		} else if now.Sub(cached.digestVerifiedAt) < securityDigestVerifyInterval &&
+			meta == cached.metadata &&
+			m.securityFastCache.Load() == cached {
+			return cached.status, nil
+		} else {
+			digest, digestErr := querySecurityDigest(ctx, db)
+			if digestErr == nil && digest == cached.digest && m.securityFastCache.Load() == cached {
+				next := *cached
+				next.metadata = meta
+				next.digestVerifiedAt = now
+				if m.securityFastCache.CompareAndSwap(cached, &next) {
+					if meta.securityVersion != "" {
+						m.mu.Lock()
+						if m.securityFastCache.Load() == &next {
+							m.securityStatusCache.Store(&securityStatusCacheEntry{version: meta.securityVersion, status: next.status})
+						}
+						m.mu.Unlock()
+					}
 					return next.status, nil
 				}
 			} else if digestErr != nil {
@@ -813,6 +1161,10 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 	}
 	state, securityRaw, found, err := m.loadSecurityRaw(ctx, tx, "FOR UPDATE")
 	if err != nil {
+		if errors.Is(err, ErrIncompatibleSecuritySchema) {
+			m.failClosedIncompatibleLocked()
+			return m.securityStatus, err
+		}
 		if !errors.Is(err, ErrSecurityLocked) {
 			return SecurityStatus{}, err
 		}
@@ -838,6 +1190,10 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 	}
 	loaded, err := loadAddressSnapshots(ctx, tx)
 	if err != nil {
+		if errors.Is(err, ErrIncompatibleSecuritySchema) {
+			m.failClosedIncompatibleLocked()
+			return m.securityStatus, err
+		}
 		if errors.Is(err, ErrDepositSeedMismatch) {
 			err = m.persistIncident(ctx, tx, state, "deposit_address_derivation_mismatch", "", "")
 			return m.securityStatus, err
@@ -907,7 +1263,9 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 			return SecurityStatus{}, ErrVaultUnavailable
 		}
 	}
+	m.localIncompatibleReason = ""
 	m.securityStatus = securityView(state)
+	m.securityEpoch++
 	if finalSecurityRaw != "" {
 		verifiedAt := m.now()
 		m.decodedSecurityHash = sha256.Sum256([]byte(finalSecurityRaw))
@@ -917,13 +1275,16 @@ func (m *Manager) CheckSecurity(ctx context.Context) (SecurityStatus, error) {
 			digest: securityFullDigest{
 				vaultSHA256:    sha256Hex(finalVaultRaw),
 				securitySHA256: sha256Hex(finalSecurityRaw),
-				addresses:      computeAddressDigest(assignments, pool),
+				addresses:      computeAddressDigest(assignments, pool, loaded.poolMeta),
 			},
 			status:           m.securityStatus,
 			seedless:         seedless,
 			digestVerifiedAt: verifiedAt,
 			fullVerifiedAt:   verifiedAt,
 		})
+		if meta.securityVersion != "" {
+			m.securityStatusCache.Store(&securityStatusCacheEntry{version: meta.securityVersion, status: m.securityStatus})
+		}
 	}
 	return m.securityStatus, nil
 }
@@ -945,6 +1306,7 @@ func (m *Manager) checkSecurityInTx(ctx context.Context, tx *sql.Tx) error {
 		return ErrSecurityLocked
 	}
 	m.securityStatus = securityView(state)
+	m.securityEpoch++
 	return nil
 }
 
@@ -960,27 +1322,56 @@ func (m *Manager) SecurityLocked() bool {
 // It reads only one authenticated setting and checks the requested assignment;
 // full deletion/change detection remains in the periodic snapshot pass.
 func (m *Manager) ValidateAssignment(ctx context.Context, row addresses.Assignment) error {
+	if row.AddressKind != "" && row.AddressKind != addresses.AddressKindHDEOA && row.AddressKind != addresses.AddressKindCreate2Forwarder {
+		m.mu.Lock()
+		if m.securityEnabled {
+			m.failClosedIncompatibleLocked()
+		}
+		m.mu.Unlock()
+		return fmt.Errorf("%w: unknown address_kind %q", ErrIncompatibleSecuritySchema, row.AddressKind)
+	}
 	if _, err := m.CheckSecurity(ctx); err != nil {
 		return err
 	}
+	observerOnly := m.SecurityObserverOnly()
 	m.mu.Lock()
 	if !m.securityEnabled {
 		m.mu.Unlock()
 		return nil
 	}
-	tx, err := m.currentVaultTx(ctx)
-	locked := errors.Is(err, ErrSignerShareRequired)
-	if locked {
-		// The vault is sealed with a data key that is not resident. Keep the
-		// durable snapshot check (which needs no seed) so deposits continue,
-		// but skip seed re-derivation until the next unlocked operation.
-		tx, err = m.db.BeginTx(ctx, nil)
+	var (
+		tx     *sql.Tx
+		err    error
+		locked bool
+	)
+	if observerOnly {
+		locked = m.vaultVersion == 3 && !m.dataKeyUsable()
+		tx, err = m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	} else {
+		tx, err = m.currentVaultTx(ctx)
+		locked = errors.Is(err, ErrSignerShareRequired)
+		if locked {
+			// The vault is sealed with a data key that is not resident. Keep the
+			// durable snapshot check (which needs no seed) so deposits continue,
+			// but skip seed re-derivation until the next unlocked operation.
+			tx, err = m.db.BeginTx(ctx, nil)
+		}
 	}
 	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	state, found, err := m.loadSecurityReadOnly(ctx, tx, "FOR SHARE")
+	lockClause := "FOR SHARE"
+	if observerOnly {
+		lockClause = ""
+	}
+	state, found, err := m.loadSecurityReadOnly(ctx, tx, lockClause)
+	if errors.Is(err, ErrIncompatibleSecuritySchema) {
+		m.failClosedIncompatibleLocked()
+		_ = tx.Rollback()
+		m.mu.Unlock()
+		return err
+	}
 	reason := ""
 	if err == nil && found && !state.Locked && m.securityIncident == nil {
 		address := row.Address
@@ -992,17 +1383,86 @@ func (m *Manager) ValidateAssignment(ctx context.Context, row addresses.Assignme
 		if !ok {
 			previous, ok = state.Assignments[snapshotKey(row.UserID, row.Family)]
 		}
-		if !ok || previous != actual {
+		isForwarder := row.AddressKind == addresses.AddressKindCreate2Forwarder
+		if ok {
+			if previous != actual {
+				if observerOnly && previous.ID != actual.ID && row.Family == addresses.FamilyEVM && isForwarder {
+					// Observer node rotated an EVM user to a fresh Mode 3
+					// create2_forwarder row before the worker's periodic
+					// CheckSecurity signs the rotated key into PG.
+					ok = false
+				} else {
+					reason = "deposit_address_changed"
+				}
+			}
+		} else if !observerOnly {
 			reason = "deposit_address_changed"
 		}
-		if reason == "" {
-			isForwarder := row.AddressKind == addresses.AddressKindCreate2Forwarder
+		if reason == "" && !ok && observerOnly {
+			// Observer node allocated a fresh deposit_addresses row without
+			// writing shared crypto.wallet.security.v1. Enforce owner
+			// uniqueness and cryptographic / authenticated-pool provenance
+			// matching compareAddressSnapshot before serving to the customer.
+			for _, existing := range state.Assignments {
+				if existing.Family == actual.Family && existing.Address == actual.Address && existing.UserID != actual.UserID {
+					reason = "deposit_address_changed"
+					break
+				}
+			}
+			if reason == "" {
+				if isForwarder {
+					if m.validateForwarderSnapshotAddress(actual) != nil {
+						reason = "deposit_address_derivation_mismatch"
+					} else if row.ForwarderSalt != "" || row.ForwarderHub != "" || row.ForwarderInitCodeHash != "" {
+						if m.validatePoolForwarderMetadata(actual, poolForwarderMeta{
+							AddressKind:  addresses.AddressKindCreate2Forwarder,
+							Salt:         row.ForwarderSalt,
+							Hub:          row.ForwarderHub,
+							InitCodeHash: row.ForwarderInitCodeHash,
+						}) != nil {
+							reason = "deposit_address_derivation_mismatch"
+						}
+					}
+				} else if row.ForwarderSalt != "" || row.ForwarderHub != "" || row.ForwarderInitCodeHash != "" {
+					reason = "deposit_address_derivation_mismatch"
+				} else if actual.Family == addresses.FamilyEVM && actual.Index >= 0 &&
+					m.forwarderAddressValidator != nil && m.forwarderAddressValidator(actual.Index, actual.Address) {
+					reason = "deposit_address_derivation_mismatch"
+				} else if !locked {
+					if m.validateSnapshotAddress(actual, false) != nil {
+						reason = "deposit_address_derivation_mismatch"
+					}
+				} else {
+					poolRow, inAuthPool := state.Pool[poolSnapshotKey(actual.Index, actual.Family)]
+					if !inAuthPool || poolRow.Family != actual.Family || poolRow.Index != actual.Index || poolRow.Address != actual.Address {
+						reason = "deposit_address_derivation_mismatch"
+					}
+				}
+			}
+		}
+		if reason == "" && ok {
 			if isForwarder {
 				if m.validateForwarderSnapshotAddress(actual) != nil {
 					reason = "deposit_address_derivation_mismatch"
+				} else if row.ForwarderSalt != "" || row.ForwarderHub != "" || row.ForwarderInitCodeHash != "" {
+					if m.validatePoolForwarderMetadata(actual, poolForwarderMeta{
+						AddressKind:  addresses.AddressKindCreate2Forwarder,
+						Salt:         row.ForwarderSalt,
+						Hub:          row.ForwarderHub,
+						InitCodeHash: row.ForwarderInitCodeHash,
+					}) != nil {
+						reason = "deposit_address_derivation_mismatch"
+					}
 				}
-			} else if !locked && m.validateSnapshotAddress(actual, false) != nil {
-				reason = "deposit_address_derivation_mismatch"
+			} else {
+				if row.ForwarderSalt != "" || row.ForwarderHub != "" || row.ForwarderInitCodeHash != "" {
+					reason = "deposit_address_derivation_mismatch"
+				} else if actual.Family == addresses.FamilyEVM && actual.Index >= 0 &&
+					m.forwarderAddressValidator != nil && m.forwarderAddressValidator(actual.Index, actual.Address) {
+					reason = "deposit_address_derivation_mismatch"
+				} else if !locked && m.validateSnapshotAddress(actual, false) != nil {
+					reason = "deposit_address_derivation_mismatch"
+				}
 			}
 		}
 	} else if err == nil {
@@ -1017,7 +1477,17 @@ func (m *Manager) ValidateAssignment(ctx context.Context, row addresses.Assignme
 }
 
 // LockSecurity persists an observed incident before the caller alerts anyone.
+// In observer-only mode, it fails closed locally without touching PostgreSQL.
 func (m *Manager) LockSecurity(ctx context.Context, reason, chain, txHash string) error {
+	if m.SecurityObserverOnly() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if !m.securityEnabled {
+			return ErrSecurityLocked
+		}
+		m.localIncident(reason, chain, txHash)
+		return ErrSecurityLocked
+	}
 	if err := mode.CheckWritable(); err != nil {
 		return err
 	}
@@ -1050,6 +1520,9 @@ func (m *Manager) LockSecurity(ctx context.Context, reason, chain, txHash string
 // the incident row. Delivery failure leaves the durable pending flag intact.
 // The callback must not call back into Manager.
 func (m *Manager) DeliverSecurityAlert(ctx context.Context, deliver func(SecurityStatus) error) error {
+	if m.SecurityObserverOnly() {
+		return nil
+	}
 	if err := mode.CheckWritable(); err != nil {
 		return err
 	}
@@ -1084,6 +1557,7 @@ func (m *Manager) DeliverSecurityAlert(ctx context.Context, deliver func(Securit
 		return ErrVaultUnavailable
 	}
 	m.securityStatus = securityView(state)
+	m.securityEpoch++
 	return nil
 }
 
@@ -1144,7 +1618,10 @@ func (m *Manager) RecoverSecurity(ctx context.Context) error {
 	if err = tx.Commit(); err != nil {
 		return ErrVaultUnavailable
 	}
+	m.invalidateSecurityCacheLocked()
+	m.localIncompatibleReason = ""
 	m.securityStatus = securityView(next)
 	m.securityIncident = nil
+	m.securityEpoch++
 	return nil
 }

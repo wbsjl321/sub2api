@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/cryptopay/rpc"
 	"github.com/Wei-Shaw/sub2api/internal/cryptopay/sweeper"
 	"github.com/ethereum/go-ethereum/common"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -28,21 +29,37 @@ const (
 	ForwarderChainStateUnconfigured = "unconfigured"
 	ForwarderChainStateRPCError     = "rpc_error"
 
-	forwarderStatusProbeTimeout = 5 * time.Second
+	forwarderStatusProbeTimeout    = 5 * time.Second
+	forwarderStatusFlightTimeout   = 10 * time.Second
+	forwarderStatusCacheTTL        = 30 * time.Second
+	forwarderStatusCacheMaxEntries = 8
 )
 
 // ForwarderChainStatus reports per-EVM-chain on-chain Hub verification state.
 // Contains strictly public on-chain contract metadata (zero secrets).
 type ForwarderChainStatus struct {
-	Chain               string `json:"chain"`
-	HubAddress          string `json:"hub_address"`
-	Status              string `json:"status"`
-	Verified            bool   `json:"verified"`
-	Paused              bool   `json:"paused"`
-	OperatorAuthorized  bool   `json:"operator_authorized"`
-	OnChainTreasury     string `json:"on_chain_treasury,omitempty"`
-	OnChainInitCodeHash string `json:"on_chain_init_code_hash,omitempty"`
-	Error               string `json:"error,omitempty"`
+	Chain                         string  `json:"chain"`
+	HubAddress                    string  `json:"hub_address"`
+	Status                        string  `json:"status"`
+	Verified                      bool    `json:"verified"`
+	Paused                        bool    `json:"paused"`
+	OperatorAuthorized            bool    `json:"operator_authorized"`
+	OnChainTreasury               string  `json:"on_chain_treasury,omitempty"`
+	OnChainInitCodeHash           string  `json:"on_chain_init_code_hash,omitempty"`
+	HubVersion                    int     `json:"hub_version,omitempty"`
+	Implementation                string  `json:"implementation,omitempty"`
+	GovernanceDelaySeconds        *uint64 `json:"governance_delay_seconds,omitempty"`
+	PendingTreasury               string  `json:"pending_treasury,omitempty"`
+	TreasuryEffectiveAt           uint64  `json:"treasury_effective_at,omitempty"`
+	PendingImplementation         string  `json:"pending_implementation,omitempty"`
+	UpgradeEffectiveAt            uint64  `json:"upgrade_effective_at,omitempty"`
+	GovernanceDelayPending        bool    `json:"governance_delay_pending,omitempty"`
+	PendingGovernanceDelaySeconds *uint64 `json:"pending_governance_delay_seconds,omitempty"`
+	GovernanceDelayEffectiveAt    uint64  `json:"governance_delay_effective_at,omitempty"`
+	PendingOwner                  string  `json:"pending_owner,omitempty"`
+	OwnershipEffectiveAt          uint64  `json:"ownership_effective_at,omitempty"`
+	TimelockWarning               string  `json:"timelock_warning,omitempty"`
+	Error                         string  `json:"error,omitempty"`
 }
 
 // ForwarderStatus is the read-only admin status DTO for CREATE2 forwarder mode.
@@ -166,8 +183,15 @@ type forwarderValidatorEntry struct {
 // forwarderValidatorSnapshot is an immutable, lock-free view of all configured
 // CREATE2 active + retired hubs, initCodeHashes, and treasuries used by
 // wallet.Manager callbacks without re-entering Service.Config() / m.mu.
+//
+// outflowEntries holds historical/retired treasuries paired strictly with the
+// active Hub + InitCodeHash so authorizeForwarderOutflow accepts pre-rotation
+// sweeps re-observed by recent_replay after a v2 Hub cold-treasury rotation
+// (A -> B), while matchHubSpec and VerifyHubOnChain remain 100% bound to the
+// active Treasury.
 type forwarderValidatorSnapshot struct {
-	entries []forwarderValidatorEntry
+	entries        []forwarderValidatorEntry
+	outflowEntries []forwarderValidatorEntry
 }
 
 func snapshotForwarderValidator(cfg CryptoConfig) *forwarderValidatorSnapshot {
@@ -176,7 +200,7 @@ func snapshotForwarderValidator(cfg CryptoConfig) *forwarderValidatorSnapshot {
 	}
 	var entries []forwarderValidatorEntry
 	seen := make(map[forwarderValidatorEntry]struct{})
-	addSet := func(hubs map[string]string, initHashHex, treasuryHex string) {
+	addSet := func(dst *[]forwarderValidatorEntry, seenMap map[forwarderValidatorEntry]struct{}, hubs map[string]string, initHashHex, treasuryHex string) {
 		if !validBytes32Hex(initHashHex) || len(hubs) == 0 {
 			return
 		}
@@ -196,21 +220,34 @@ func snapshotForwarderValidator(cfg CryptoConfig) *forwarderValidatorSnapshot {
 				initHash: initHash,
 				treasury: treasury,
 			}
-			if _, dup := seen[entry]; dup {
+			if _, dup := seenMap[entry]; dup {
 				continue
 			}
-			seen[entry] = struct{}{}
-			entries = append(entries, entry)
+			seenMap[entry] = struct{}{}
+			*dst = append(*dst, entry)
 		}
 	}
-	addSet(cfg.EVMForwarder.HubAddresses, cfg.EVMForwarder.InitCodeHash, cfg.EVMForwarder.Treasury)
+	addSet(&entries, seen, cfg.EVMForwarder.HubAddresses, cfg.EVMForwarder.InitCodeHash, cfg.EVMForwarder.Treasury)
 	for _, rh := range cfg.EVMForwarder.RetiredHubs {
-		addSet(rh.HubAddresses, rh.InitCodeHash, rh.Treasury)
+		addSet(&entries, seen, rh.HubAddresses, rh.InitCodeHash, rh.Treasury)
 	}
-	if len(entries) == 0 {
+	var outflowEntries []forwarderValidatorEntry
+	if len(cfg.EVMForwarder.RetiredTreasuries) > 0 {
+		seenOutflow := make(map[forwarderValidatorEntry]struct{})
+		for _, retiredTreasury := range cfg.EVMForwarder.RetiredTreasuries {
+			if !validEVMAddress(retiredTreasury) {
+				continue
+			}
+			addSet(&outflowEntries, seenOutflow, cfg.EVMForwarder.HubAddresses, cfg.EVMForwarder.InitCodeHash, retiredTreasury)
+		}
+	}
+	if len(entries) == 0 && len(outflowEntries) == 0 {
 		return nil
 	}
-	return &forwarderValidatorSnapshot{entries: entries}
+	return &forwarderValidatorSnapshot{
+		entries:        entries,
+		outflowEntries: outflowEntries,
+	}
 }
 
 // refreshForwarderValidator publishes an immutable CREATE2 validator snapshot
@@ -396,6 +433,7 @@ func (s *Service) recheckForwarderHotWalletConflict() {
 	if s.executor != nil {
 		s.executor.SetForwarder(fwdRT)
 	}
+	s.forwarderStatus.invalidateForConfig(cfg, s.pools)
 	s.mu.Unlock()
 }
 
@@ -454,7 +492,7 @@ func (s *Service) authorizeForwarderOutflow(ctx context.Context, chainID int64, 
 		return false, false, nil
 	}
 	snap := s.forwarderValidator.Load()
-	if snap == nil || len(snap.entries) == 0 {
+	if snap == nil || (len(snap.entries) == 0 && len(snap.outflowEntries) == 0) {
 		return true, false, nil
 	}
 	if derivationIndex < 0 || !validEVMAddress(hubHex) || !validBytes32Hex(initHashHex) {
@@ -476,33 +514,280 @@ func (s *Service) authorizeForwarderOutflow(ctx context.Context, chainID int64, 
 			return true, true, nil
 		}
 	}
+	for _, entry := range snap.outflowEntries {
+		if entry.chainID == chainID && entry.hub == hub && entry.initHash == initHash &&
+			entry.treasury != (common.Address{}) && entry.treasury == toAddr {
+			return true, true, nil
+		}
+	}
 	return true, false, nil
 }
 
-// ForwarderStatus returns the read-only CREATE2 forwarder status across all 7
-// EVM chains. Probes configured hubs in parallel with bounded timeouts and
-// exposes ONLY public addresses and verification booleans (zero private keys).
-func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error) {
-	cfg := s.Config()
-	isCryptoWorker := mode.InstanceEnabled()
-	out := &ForwarderStatus{
-		Enabled:        cfg.EVMForwarderEnabled(),
-		Mode:           ForwarderModeHDEOA,
-		EnvPinned:      ForwarderEnvPinned(),
-		IsCryptoWorker: isCryptoWorker,
-		Chains:         make([]ForwarderChainStatus, len(evmChains)),
+type forwarderStatusCacheEntry struct {
+	status   *ForwarderStatus
+	cachedAt time.Time
+}
+
+type forwarderProbePoolEntry struct {
+	rawRPC string
+	pool   *rpc.Pool
+}
+
+type forwarderChainProbeFunc func(
+	ctx context.Context,
+	chain string,
+	hub common.Address,
+	pool forwarder.ChainCaller,
+	expectedTreasury common.Address,
+	expectedInitHash common.Hash,
+	operatorAddr common.Address,
+	operatorConfigured bool,
+	isCryptoWorker bool,
+) ForwarderChainStatus
+
+// forwarderStatusCache holds bounded TTL cache, singleflight deduplication, and
+// reusable non-worker probe RPC pools for Service.ForwarderStatus. Zero value is
+// ready to use.
+type forwarderStatusCache struct {
+	mu         sync.Mutex
+	entries    map[string]forwarderStatusCacheEntry
+	generation uint64
+	probePools map[string]*forwarderProbePoolEntry
+	flights    singleflight.Group
+
+	// Test seams (zero value uses production defaults).
+	now          func() time.Time
+	probeChainFn forwarderChainProbeFunc
+	newPoolFn    func(rawRPC string) *rpc.Pool
+}
+
+func (c *forwarderStatusCache) currentTime() time.Time {
+	if c == nil {
+		return time.Now()
 	}
-	if out.Enabled {
-		out.Mode = ForwarderModeCreate2Forwarder
+	c.mu.Lock()
+	nowFn := c.now
+	c.mu.Unlock()
+	if nowFn != nil {
+		return nowFn()
 	}
-	if cfg.EVMForwarder != nil {
-		out.Treasury = cfg.EVMForwarder.Treasury
-		out.InitCodeHash = cfg.EVMForwarder.InitCodeHash
-		out.RetiredHubsCount = len(cfg.EVMForwarder.RetiredHubs)
+	return time.Now()
+}
+
+func (c *forwarderStatusCache) currentGeneration() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+func (c *forwarderStatusCache) probeFn() forwarderChainProbeFunc {
+	if c != nil {
+		c.mu.Lock()
+		fn := c.probeChainFn
+		c.mu.Unlock()
+		if fn != nil {
+			return fn
+		}
+	}
+	return probeForwarderChainStatus
+}
+
+func (c *forwarderStatusCache) get(key string, now time.Time) (*ForwarderStatus, bool) {
+	if c == nil || key == "" {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if now.Sub(entry.cachedAt) >= forwarderStatusCacheTTL {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return cloneForwarderStatus(entry.status), true
+}
+
+func (c *forwarderStatusCache) put(key string, gen uint64, status *ForwarderStatus, now time.Time) {
+	if c == nil || key == "" || hasForwarderStatusRPCError(status) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation != gen {
+		return
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]forwarderStatusCacheEntry, forwarderStatusCacheMaxEntries)
+	}
+	for k, existing := range c.entries {
+		if now.Sub(existing.cachedAt) >= forwarderStatusCacheTTL {
+			delete(c.entries, k)
+		}
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= forwarderStatusCacheMaxEntries {
+		var oldestKey string
+		var oldestAt time.Time
+		first := true
+		for k, existing := range c.entries {
+			if first || existing.cachedAt.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = existing.cachedAt
+				first = false
+			}
+		}
+		if oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = forwarderStatusCacheEntry{
+		status:   cloneForwarderStatus(status),
+		cachedAt: now,
+	}
+}
+
+func (c *forwarderStatusCache) delete(key string) {
+	if c == nil || key == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, key)
+}
+
+func (c *forwarderStatusCache) invalidateForConfig(cfg CryptoConfig, activePools map[string]*rpc.Pool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	clear(c.entries)
+	for chain, entry := range c.probePools {
+		if entry == nil {
+			delete(c.probePools, chain)
+			continue
+		}
+		if activePools != nil && activePools[chain] != nil {
+			delete(c.probePools, chain)
+			continue
+		}
+		hubRaw := ""
+		if cfg.EVMForwarder != nil {
+			hubRaw = strings.TrimSpace(cfg.EVMForwarder.HubAddresses[chain])
+		}
+		rawRPC := strings.TrimSpace(cfg.RPC[chain])
+		if hubRaw == "" || !validEVMAddress(hubRaw) || rawRPC == "" || entry.rawRPC != rawRPC {
+			delete(c.probePools, chain)
+		}
+	}
+}
+
+func (c *forwarderStatusCache) probePoolFor(chain, rawRPC string, gen uint64) *rpc.Pool {
+	trimmed := strings.TrimSpace(rawRPC)
+	if trimmed == "" {
+		return nil
+	}
+	c.mu.Lock()
+	if entry := c.probePools[chain]; entry != nil && entry.rawRPC == trimmed && entry.pool != nil {
+		pool := entry.pool
+		c.mu.Unlock()
+		return pool
+	}
+	newPool := c.newPoolFn
+	c.mu.Unlock()
+
+	if newPool == nil {
+		newPool = rpc.NewPool
+	}
+	pool := newPool(trimmed)
+	if pool == nil {
+		return nil
 	}
 
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation != gen {
+		return pool
+	}
+	if c.probePools == nil {
+		c.probePools = make(map[string]*forwarderProbePoolEntry, len(evmChains))
+	}
+	if entry := c.probePools[chain]; entry != nil && entry.rawRPC == trimmed && entry.pool != nil {
+		return entry.pool
+	}
+	c.probePools[chain] = &forwarderProbePoolEntry{
+		rawRPC: trimmed,
+		pool:   pool,
+	}
+	return pool
+}
+
+func cloneForwarderStatus(src *ForwarderStatus) *ForwarderStatus {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.Chains != nil {
+		cp.Chains = make([]ForwarderChainStatus, len(src.Chains))
+		copy(cp.Chains, src.Chains)
+		for i := range cp.Chains {
+			if cp.Chains[i].GovernanceDelaySeconds != nil {
+				v := *cp.Chains[i].GovernanceDelaySeconds
+				cp.Chains[i].GovernanceDelaySeconds = &v
+			}
+			if cp.Chains[i].PendingGovernanceDelaySeconds != nil {
+				v := *cp.Chains[i].PendingGovernanceDelaySeconds
+				cp.Chains[i].PendingGovernanceDelaySeconds = &v
+			}
+		}
+	}
+	return &cp
+}
+
+func hasForwarderStatusRPCError(st *ForwarderStatus) bool {
+	if st == nil {
+		return true
+	}
+	for _, ch := range st.Chains {
+		if ch.Status == ForwarderChainStateRPCError {
+			return true
+		}
+	}
+	return false
+}
+
+// ForwarderStatus returns the read-only CREATE2 forwarder status across all 7
+// EVM chains. Results without RPC errors are cached for 30s and concurrent
+// callers are coalesced via singleflight. Exposes ONLY public addresses and
+// verification booleans (zero private keys).
+func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error) {
+	return s.ForwarderStatusWithRefresh(ctx, false)
+}
+
+// ForwarderStatusWithRefresh returns the read-only CREATE2 forwarder status
+// across all 7 EVM chains. When forceRefresh is true, the 30s TTL cache is
+// bypassed so manual admin clicks immediately re-probe on-chain Hub state.
+func (s *Service) ForwarderStatusWithRefresh(ctx context.Context, forceRefresh bool) (*ForwarderStatus, error) {
+	if s == nil {
+		return nil, errors.New("crypto service unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	cfg := s.Config()
+	isCryptoWorker := mode.InstanceEnabled()
+	envPinned := ForwarderEnvPinned()
+
 	var operatorAddr common.Address
+	var operatorConfigured bool
 	s.mu.RLock()
+	fp := s.configFingerprint
 	signer := s.forwarderSigner
 	pools := make(map[string]*rpc.Pool, len(s.pools))
 	for k, v := range s.pools {
@@ -510,6 +795,12 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 	}
 	addrSvc := s.addresses
 	s.mu.RUnlock()
+
+	if fp == "" {
+		if computed, fpErr := configFingerprint(cfg); fpErr == nil {
+			fp = computed
+		}
+	}
 
 	hotEVM, peekErr := s.peekVaultHotEVMAddress(ctx)
 	if peekErr != nil {
@@ -522,8 +813,7 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 				"address", addr.Hex())
 		} else if addr != (common.Address{}) {
 			operatorAddr = addr
-			out.OperatorConfigured = true
-			out.OperatorAddress = operatorAddr.Hex()
+			operatorConfigured = true
 		}
 	} else if probeSigner, err := forwarder.NewOperatorSignerFromEnv(nil); err == nil && probeSigner != nil {
 		addr := probeSigner.Address()
@@ -533,15 +823,119 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 				"address", addr.Hex())
 		} else if addr != (common.Address{}) {
 			operatorAddr = addr
-			out.OperatorConfigured = true
-			out.OperatorAddress = operatorAddr.Hex()
+			operatorConfigured = true
 		}
 	}
 
+	cacheKey := ""
+	if fp != "" {
+		cacheKey = fmt.Sprintf("%s|%s|%t|%t|%t|%t",
+			fp,
+			strings.ToLower(operatorAddr.Hex()),
+			operatorConfigured,
+			isCryptoWorker,
+			envPinned,
+			cfg.EVMForwarderEnabled(),
+		)
+	}
+
+	if !forceRefresh && cacheKey != "" {
+		if cached, ok := s.forwarderStatus.get(cacheKey, s.forwarderStatus.currentTime()); ok {
+			return cached, nil
+		}
+	}
+
+	flightKey := cacheKey
+	if flightKey == "" {
+		flightKey = "uncached"
+	}
+	if forceRefresh {
+		flightKey = "refresh|" + flightKey
+	}
+
+	resCh := s.forwarderStatus.flights.DoChan(flightKey, func() (any, error) {
+		if !forceRefresh && cacheKey != "" {
+			if cached, ok := s.forwarderStatus.get(cacheKey, s.forwarderStatus.currentTime()); ok {
+				return cached, nil
+			}
+		}
+		gen := s.forwarderStatus.currentGeneration()
+		// Decouple from a single caller's cancellation while preserving context
+		// values so concurrent waiters sharing this flight are not aborted.
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forwarderStatusFlightTimeout)
+		defer cancel()
+
+		out, countErr := s.buildForwarderStatus(
+			flightCtx,
+			cfg,
+			pools,
+			addrSvc,
+			operatorAddr,
+			operatorConfigured,
+			isCryptoWorker,
+			envPinned,
+			gen,
+		)
+		if cacheKey != "" {
+			if countErr == nil && !hasForwarderStatusRPCError(out) {
+				s.forwarderStatus.put(cacheKey, gen, out, s.forwarderStatus.currentTime())
+			} else if forceRefresh {
+				s.forwarderStatus.delete(cacheKey)
+			}
+		}
+		return out, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-resCh:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		st, _ := res.Val.(*ForwarderStatus)
+		return cloneForwarderStatus(st), nil
+	}
+}
+
+func (s *Service) buildForwarderStatus(
+	ctx context.Context,
+	cfg CryptoConfig,
+	pools map[string]*rpc.Pool,
+	addrSvc *addresses.Service,
+	operatorAddr common.Address,
+	operatorConfigured bool,
+	isCryptoWorker bool,
+	envPinned bool,
+	gen uint64,
+) (*ForwarderStatus, error) {
+	out := &ForwarderStatus{
+		Enabled:            cfg.EVMForwarderEnabled(),
+		Mode:               ForwarderModeHDEOA,
+		EnvPinned:          envPinned,
+		IsCryptoWorker:     isCryptoWorker,
+		OperatorConfigured: operatorConfigured,
+		Chains:             make([]ForwarderChainStatus, len(evmChains)),
+	}
+	if operatorConfigured && operatorAddr != (common.Address{}) {
+		out.OperatorAddress = operatorAddr.Hex()
+	}
+	if out.Enabled {
+		out.Mode = ForwarderModeCreate2Forwarder
+	}
+	if cfg.EVMForwarder != nil {
+		out.Treasury = cfg.EVMForwarder.Treasury
+		out.InitCodeHash = cfg.EVMForwarder.InitCodeHash
+		out.RetiredHubsCount = len(cfg.EVMForwarder.RetiredHubs)
+	}
+
+	var countErr error
 	if addrSvc != nil {
 		if hdCount, fwdCount, err := addrSvc.CountEVMByKind(ctx); err == nil {
 			out.LegacyHDEOACount = hdCount
 			out.ForwarderCount = fwdCount
+		} else {
+			countErr = err
 		}
 	}
 
@@ -554,6 +948,7 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 		expectedInitHash = common.HexToHash(out.InitCodeHash)
 	}
 
+	probeFn := s.forwarderStatus.probeFn()
 	var wg sync.WaitGroup
 	for i, chain := range evmChains {
 		hubRaw := ""
@@ -570,9 +965,10 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 		hubAddr := common.HexToAddress(hubRaw)
 		pool := pools[chain]
 		if pool == nil {
-			// Build a temporary probe pool from saved RPC config if the channel/chain is not currently running.
+			// Reuse a bounded per-chain probe pool keyed by (chain, rawRPC) so
+			// non-worker nodes preserve endpoint health and 429 cooldown state.
 			if rawRPC := strings.TrimSpace(cfg.RPC[chain]); rawRPC != "" {
-				pool = rpc.NewPool(rawRPC)
+				pool = s.forwarderStatus.probePoolFor(chain, rawRPC, gen)
 			}
 		}
 		if pool == nil {
@@ -590,11 +986,11 @@ func (s *Service) ForwarderStatus(ctx context.Context) (*ForwarderStatus, error)
 			defer wg.Done()
 			probeCtx, cancel := context.WithTimeout(ctx, forwarderStatusProbeTimeout)
 			defer cancel()
-			out.Chains[idx] = probeForwarderChainStatus(probeCtx, ch, hub, p, expectedTreasury, expectedInitHash, operatorAddr, out.OperatorConfigured, isCryptoWorker)
+			out.Chains[idx] = probeFn(probeCtx, ch, hub, p, expectedTreasury, expectedInitHash, operatorAddr, out.OperatorConfigured, isCryptoWorker)
 		}(i, chain, hubAddr, pool)
 	}
 	wg.Wait()
-	return out, nil
+	return out, countErr
 }
 
 func probeForwarderChainStatus(
@@ -628,6 +1024,44 @@ func probeForwarderChainStatus(
 	}
 	if info.InitCodeHash != (common.Hash{}) {
 		st.OnChainInitCodeHash = strings.ToLower(info.InitCodeHash.Hex())
+	}
+	st.HubVersion = info.HubVersion
+	if info.HubVersion >= 2 {
+		if info.Implementation != (common.Address{}) {
+			st.Implementation = strings.ToLower(info.Implementation.Hex())
+		}
+		delay := info.GovernanceDelaySeconds
+		st.GovernanceDelaySeconds = &delay
+		var warnings []string
+		if info.PendingTreasury != (common.Address{}) {
+			st.PendingTreasury = strings.ToLower(info.PendingTreasury.Hex())
+			st.TreasuryEffectiveAt = info.TreasuryEffectiveAt
+			warnings = append(warnings, fmt.Sprintf("pending treasury change to %s (effective_at=%d)", st.PendingTreasury, st.TreasuryEffectiveAt))
+		}
+		if info.PendingImplementation != (common.Address{}) {
+			st.PendingImplementation = strings.ToLower(info.PendingImplementation.Hex())
+			st.UpgradeEffectiveAt = info.UpgradeEffectiveAt
+			warnings = append(warnings, fmt.Sprintf("pending UUPS implementation upgrade to %s (effective_at=%d)", st.PendingImplementation, st.UpgradeEffectiveAt))
+		}
+		if info.GovernanceDelayPending {
+			st.GovernanceDelayPending = true
+			pendingDelay := info.PendingGovernanceDelaySeconds
+			st.PendingGovernanceDelaySeconds = &pendingDelay
+			st.GovernanceDelayEffectiveAt = info.GovernanceDelayEffectiveAt
+			warnings = append(warnings, fmt.Sprintf("pending governance delay change to %ds (effective_at=%d)", pendingDelay, st.GovernanceDelayEffectiveAt))
+		}
+		if info.PendingOwner != (common.Address{}) {
+			st.PendingOwner = strings.ToLower(info.PendingOwner.Hex())
+			st.OwnershipEffectiveAt = info.OwnershipEffectiveAt
+			if st.OwnershipEffectiveAt > 0 {
+				warnings = append(warnings, fmt.Sprintf("pending ownership transfer to %s (effective_at=%d)", st.PendingOwner, st.OwnershipEffectiveAt))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("pending ownership transfer to %s", st.PendingOwner))
+			}
+		}
+		if len(warnings) > 0 {
+			st.TimelockWarning = strings.Join(warnings, "; ")
+		}
 	}
 	st.Paused = info.Paused
 	st.OperatorAuthorized = operatorConfigured && info.OperatorAuthorized

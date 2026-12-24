@@ -294,7 +294,7 @@
                         v-model="config.okx_c2c_price_url"
                         data-testid="crypto-okx-c2c-url"
                         type="url"
-                        placeholder="https://www.okx.com/v3/c2c/tradingOrders/books?quoteCurrency=cny&baseCurrency=usdt&side=sell"
+                        placeholder="https://www.okx.com/v3/c2c/tradingOrders/books?quoteCurrency=cny&baseCurrency=usdt&side=buy"
                         class="w-full min-w-0 max-w-full"
                       />
                     </UFormField>
@@ -1131,13 +1131,40 @@
               </template>
               <template #credited_total-cell="{ row }">{{ fmtAmount(row.original.credited_total) }}</template>
               <template #swept_total-cell="{ row }">{{ fmtAmount(row.original.swept_total) }}</template>
+              <template #address_kind-cell="{ row }">
+                <div v-if="row.original.address_kind" class="flex flex-col items-start gap-0.5">
+                  <UBadge
+                    :color="row.original.address_kind === 'create2_forwarder' ? 'primary' : 'neutral'"
+                    variant="subtle"
+                    size="xs"
+                    :icon="row.original.address_kind === 'create2_forwarder' ? 'i-kubai-zap' : 'i-kubai-key-round'"
+                    :data-testid="`address-kind-badge-${row.original.id}`"
+                  >
+                    {{ addressKindLabel(row.original.address_kind) }}
+                  </UBadge>
+                  <span
+                    v-if="row.original.address_kind === 'create2_forwarder' && row.original.forwarder_hub"
+                    class="font-mono text-[11px] text-muted"
+                    :title="row.original.forwarder_hub"
+                    :data-testid="`address-forwarder-hub-${row.original.id}`"
+                  >
+                    {{ t('admin.crypto.addressForwarderHub', { hub: short(row.original.forwarder_hub) }) }}
+                  </span>
+                </div>
+                <span v-else class="text-xs text-muted">—</span>
+              </template>
               <template #status-cell="{ row }">
-                <UBadge :color="statusColor(row.original.status)" variant="subtle">{{ statusLabel(row.original.status) }}</UBadge>
+                <UBadge
+                  :color="statusColor(row.original.status)"
+                  variant="subtle"
+                  :icon="row.original.status === 'legacy' ? 'i-kubai-archive' : undefined"
+                  :data-testid="`address-status-badge-${row.original.id}`"
+                >{{ statusLabel(row.original.status) }}</UBadge>
               </template>
               <template #actions-cell="{ row }">
                 <div class="flex justify-end gap-1">
                   <UButton
-                    v-if="row.original.family === 'evm' || row.original.family === 'solana'"
+                    v-if="(row.original.family === 'evm' || row.original.family === 'solana') && row.original.address_kind !== 'create2_forwarder'"
                     color="neutral"
                     variant="ghost"
                     size="xs"
@@ -1296,7 +1323,9 @@
               <UTable v-if="sweepPlan.Entries?.length" :data="sweepPlan.Entries" :columns="planColumns" :ui="tableUi">
                 <template #Address-cell="{ row }"><span class="font-mono">{{ row.original.Address }}</span></template>
                 <template #owner-cell="{ row }"><CryptoOwnerCell :owner="ownerOf(row.original.Address)" /></template>
-                <template #AmountDecimal-cell="{ row }">{{ row.original.AmountDecimal.toFixed(2) }}</template>
+                <template #AmountDecimal-cell="{ row }">
+                  <span class="tabular-nums" data-testid="sweep-plan-amount">{{ formatSweepPlanAmount(row.original.AmountDecimal, row.original.Token) }}</span>
+                </template>
               </UTable>
             </section>
 
@@ -1536,6 +1565,7 @@ import { useAddressOwners } from '@/composables/useAddressOwners'
 import { useSweepRecords } from '@/composables/useSweepRecords'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { explorerTxURL } from '@/utils/cryptoExplorer'
+import { formatSweepPlanAmount } from '@/utils/cryptoSweepView'
 import { depositRevokeReasonCopy } from '@/utils/depositRevoke'
 import {
   getCryptoConfig,
@@ -1721,6 +1751,7 @@ const sortableAddressKeys = addressColumns.flatMap(col => col.key ? [col.key] : 
 const addressColumnLabel = (key: AddressSortKey) => t(addressColumns.find(col => col.key === key)?.label ?? key)
 const addressTableColumns = computed<TableColumn<DepositAddress>[]>(() => [
   ...addressColumns.map(col => ({ accessorKey: col.id, header: t(col.label) })),
+  { accessorKey: 'address_kind', header: t('admin.crypto.addressKind') },
   { accessorKey: 'status', header: t('common.status') },
   { id: 'actions', header: '', enableHiding: false }
 ])
@@ -2172,6 +2203,12 @@ function statusLabel(status: string): string {
     token_pending: 'admin.crypto.statusTokenPending', manual_review: 'admin.crypto.statusManualReview'
   }
   return labels[status] ? t(labels[status]) : status
+}
+
+function addressKindLabel(kind: string): string {
+  if (kind === 'create2_forwarder') return t('admin.crypto.addressKindCreate2')
+  if (kind === 'hd_eoa') return t('admin.crypto.addressKindHdEoa')
+  return kind
 }
 
 const depositNetworks = [
@@ -2640,13 +2677,13 @@ const exchangeBreakdownText = computed(() => {
   const parts: string[] = []
   if (typeof preview.binance_rate === 'number' && Number.isFinite(preview.binance_rate) && preview.binance_rate > 0) {
     parts.push(t('admin.crypto.creditRateBreakdownBinance', {
-      count: preview.binance_sample_count ?? 5,
+      count: preview.binance_sample_count ?? 3,
       rate: formatCreditRate(preview.binance_rate)
     }))
   }
   if (typeof preview.okx_rate === 'number' && Number.isFinite(preview.okx_rate) && preview.okx_rate > 0) {
     parts.push(t('admin.crypto.creditRateBreakdownOkx', {
-      count: preview.okx_sample_count ?? 5,
+      count: preview.okx_sample_count ?? 3,
       rate: formatCreditRate(preview.okx_rate)
     }))
   }
