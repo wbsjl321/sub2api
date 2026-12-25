@@ -742,8 +742,16 @@ func prepareCompositeTargetPlatform(c *gin.Context, resolver *service.CompositeR
 			}
 		}
 	} else if model != "" {
+		resolveCtx := c.Request.Context()
+		// 同步生图端点只有 OpenAI/Grok 生图 handler：把解析范围收在这两个平台上，
+		// 别让别的平台账号目录里同名的模型（如中转站提供的 gemini-nano-banana-*
+		// 被 Gemini/Antigravity 账号列进映射）把请求解析到无对应 handler 的平台，
+		// 否则路由层会直接回 404「Images API is not supported for this platform」。
+		if scope := gatewayDispatchPlatformScope(c.Request.URL.Path); len(scope) > 0 {
+			resolveCtx = service.WithDispatchPlatformScope(resolveCtx, scope...)
+		}
 		if upstream != nil {
-			if platform, ok := upstream.UpstreamPlatformForModel(c.Request.Context(), apiKey, model); ok {
+			if platform, ok := upstream.UpstreamPlatformForModel(resolveCtx, apiKey, model); ok {
 				c.Request = c.Request.WithContext(service.WithResolvedTargetPlatform(c.Request.Context(), platform))
 			}
 		} else if platform, ok := service.DetectModelPlatform(model); ok {
@@ -752,6 +760,23 @@ func prepareCompositeTargetPlatform(c *gin.Context, resolver *service.CompositeR
 	}
 	requestmodel.ResetRequestBody(c.Request, body)
 	return true
+}
+
+// gatewayDispatchPlatformScope returns the concrete platforms a gateway path
+// can dispatch to. An empty result means the target-platform resolver is free
+// to pick any platform.
+//
+// 同步生图路径只注册了 OpenAI 兼容 Images 与 Grok Images 两个 handler；命中别的
+// 平台会让 imagesHandler 直接 writeUnsupportedGatewayFeature，所以解析时必须把
+// 平台限制在这个范围内（历史坑：中转站把 gemini-nano-banana-3 挂成 Gemini
+// 账号的模型映射，智能路由 Key 请求 /v1/images/generations 就被解析成 gemini，
+// 回 404「Images API is not supported for this platform」）。
+func gatewayDispatchPlatformScope(path string) []string {
+	switch {
+	case strings.HasSuffix(path, "/images/generations"), strings.HasSuffix(path, "/images/edits"):
+		return []string{service.PlatformOpenAI, service.PlatformGrok}
+	}
+	return nil
 }
 
 func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteResolver, snapshotOnly ...bool) gin.HandlerFunc {

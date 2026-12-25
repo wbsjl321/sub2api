@@ -17,6 +17,68 @@ type UpstreamPlatformResolver interface {
 	UpstreamPlatformForModel(ctx context.Context, apiKey *APIKey, model string) (string, bool)
 }
 
+// dispatchPlatformScopeKey carries the concrete platforms a gateway route can
+// dispatch to. Routes with a single family of handlers set it before resolving
+// the target platform: /v1/images/* is served by the OpenAI-compatible Images
+// handler (and Grok Images), so an account catalog that merely lists the same
+// model name on another platform (a relay-served gemini-nano-banana-* on a
+// Gemini/Antigravity account) must not claim the request — it would be resolved
+// to that platform and then rejected with 404 by the route layer.
+type dispatchPlatformScopeKey struct{}
+
+// WithDispatchPlatformScope limits the platforms UpstreamPlatformForModel may
+// resolve for the current request. An empty platform list leaves the request
+// unrestricted, exactly like not calling it.
+func WithDispatchPlatformScope(ctx context.Context, platforms ...string) context.Context {
+	if ctx == nil || len(platforms) == 0 {
+		return ctx
+	}
+	scope := make(map[string]struct{}, len(platforms))
+	for _, platform := range platforms {
+		platform = strings.TrimSpace(platform)
+		if platform != "" {
+			scope[platform] = struct{}{}
+		}
+	}
+	if len(scope) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, dispatchPlatformScopeKey{}, scope)
+}
+
+// dispatchPlatformScopeFromContext returns the dispatch scope of the current
+// request, or nil when any platform may answer it.
+func dispatchPlatformScopeFromContext(ctx context.Context) map[string]struct{} {
+	if ctx == nil {
+		return nil
+	}
+	scope, _ := ctx.Value(dispatchPlatformScopeKey{}).(map[string]struct{})
+	return scope
+}
+
+func platformAllowedByDispatchScope(scope map[string]struct{}, platform string) bool {
+	if len(scope) == 0 {
+		return true
+	}
+	_, ok := scope[platform]
+	return ok
+}
+
+// DispatchPlatformScopeFromContext returns the concrete platforms the current
+// route may dispatch to, sorted for stable output. nil means unrestricted.
+func DispatchPlatformScopeFromContext(ctx context.Context) []string {
+	scope := dispatchPlatformScopeFromContext(ctx)
+	if len(scope) == 0 {
+		return nil
+	}
+	platforms := make([]string, 0, len(scope))
+	for platform := range scope {
+		platforms = append(platforms, platform)
+	}
+	sort.Strings(platforms)
+	return platforms
+}
+
 func (k *APIKey) CandidateGroupIDs() []int64 {
 	if k == nil {
 		return nil
@@ -399,6 +461,17 @@ func (s *GatewayService) UpstreamPlatformForModel(ctx context.Context, apiKey *A
 			PlatformAnthropic, PlatformGemini, PlatformAntigravity,
 		}
 	}
+	// 路由端点自带的平台范围：/v1/images/* 只有 OpenAI/Grok 生图 handler，
+	// 不能让别的平台的账号目录把请求抢走（否则路由层直接 404）。
+	if scope := dispatchPlatformScopeFromContext(ctx); len(scope) > 0 {
+		scoped := make([]string, 0, len(prefer))
+		for _, platform := range prefer {
+			if platformAllowedByDispatchScope(scope, platform) {
+				scoped = append(scoped, platform)
+			}
+		}
+		prefer = scoped
+	}
 	sawCatalog := false
 	allowedGroups := make([]*Group, 0, len(ids))
 	allowedIDs := make([]int64, 0, len(ids))
@@ -430,7 +503,10 @@ func (s *GatewayService) UpstreamPlatformForModel(ctx context.Context, apiKey *A
 	}
 	// Catalog miss is not a closed world. A grok-* (or gpt-*, claude-*) ID that
 	// no mapping lists yet still belongs on a matching-platform candidate group.
-	if detectedOK {
+	// The name heuristic never overrides the dispatch scope: when the route only
+	// has OpenAI-compatible image handlers, a Gemini/Antigravity account that
+	// lists gemini-nano-banana-* must not take the request.
+	if detectedOK && platformAllowedByDispatchScope(dispatchPlatformScopeFromContext(ctx), detected) {
 		for idx, gid := range allowedIDs {
 			gid := gid
 			if groupPassthroughsRequestedModel(allowedGroups[idx], model, s.GetSchedulablePlatforms(ctx, &gid)) {
@@ -441,9 +517,13 @@ func (s *GatewayService) UpstreamPlatformForModel(ctx context.Context, apiKey *A
 	if sawCatalog {
 		return "", false
 	}
+	scope := dispatchPlatformScopeFromContext(ctx)
 	for _, gid := range allowedIDs {
 		gid := gid
 		for platform := range s.GetSchedulablePlatforms(ctx, &gid) {
+			if !platformAllowedByDispatchScope(scope, platform) {
+				continue
+			}
 			if isOpenAICompatibleUpstreamPlatform(platform) {
 				return platform, true
 			}
