@@ -85,6 +85,9 @@ const messages: Record<string, string> = {
   'usage.cacheHitRate': 'Cache hit rate',
   'usage.cacheHitRateBadge': 'Cache {rate}%',
   'usage.inflightReceiving': 'Receiving request',
+  'usage.cacheTtlOverriddenLabel': 'TTL Override',
+  'usage.cacheTtlOverridden5m': 'Billed as 5m',
+  'usage.cacheTtlOverridden1h': 'Billed as 1h',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -167,6 +170,37 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.text()).toContain(baseImageRow.model)
     expect(wrapper.props('data')[0].actual_cost).toBe(0.4)
     expect(wrapper.props('data')[1].actual_cost).toBe(0.4)
+  })
+
+  it.each([
+    ['5m', 10, 0, 'R-5m', 'Billed as 5m'],
+    ['1h', 0, 10, 'R-1H', 'Billed as 1h'],
+  ] as const)('labels the %s cache TTL override target', async (_ttl, cache5m, cache1h, badge, billingLabel) => {
+    vi.useFakeTimers()
+    const row = {
+      ...baseImageRow,
+      image_count: 0,
+      billing_mode: 'token',
+      cache_creation_tokens: 10,
+      cache_creation_5m_tokens: cache5m,
+      cache_creation_1h_tokens: cache1h,
+      cache_ttl_overridden: true,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      await wrapper.find('.group.relative').trigger('mouseenter')
+      await vi.advanceTimersByTimeAsync(250)
+      await nextTick()
+      const text = wrapper.get('.usage-token-tooltip').text()
+      expect(text).toContain(`TTL Override ${badge}`)
+      expect(text).toContain(billingLabel)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('shows the subsite owner cost only when the caller passes a label', () => {
@@ -947,14 +981,14 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.text()).not.toContain('t/s')
   })
 
-  it('hides output rate for a very short generation window', () => {
+  it('hides output rate for a very short generation window (<200ms)', () => {
     const wrapper = mount(UsageTable, {
       props: {
         data: [{
           request_id: 'req-throughput-short-window',
           output_tokens: 100,
           first_token_ms: 6900,
-          duration_ms: 7390,
+          duration_ms: 7090,
           input_tokens: 10,
         }],
         loading: false,
@@ -973,16 +1007,32 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.text()).not.toContain('t/s')
   })
 
-  it('hides output rate when it exceeds the output token count', () => {
+  it('shows output rate for fast sub-second streaming requests (>=200ms)', () => {
     const wrapper = mount(UsageTable, {
       props: {
-        data: [{
-          request_id: 'req-throughput-exceeds-output',
-          output_tokens: 100,
-          first_token_ms: 200,
-          duration_ms: 1000,
-          input_tokens: 10,
-        }],
+        data: [
+          {
+            request_id: 'req-throughput-subsecond-800ms',
+            output_tokens: 100,
+            first_token_ms: 200,
+            duration_ms: 1000,
+            input_tokens: 10,
+          },
+          {
+            request_id: 'req-throughput-subsecond-556ms',
+            output_tokens: 185,
+            first_token_ms: 3562,
+            duration_ms: 4118,
+            input_tokens: 139,
+          },
+          {
+            request_id: 'req-throughput-subsecond-464ms',
+            output_tokens: 160,
+            first_token_ms: 2471,
+            duration_ms: 2935,
+            input_tokens: 345,
+          },
+        ],
         loading: false,
         columns: [],
       },
@@ -996,7 +1046,9 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    expect(wrapper.text()).not.toContain('t/s')
+    expect(wrapper.text()).toContain('125.0 t/s')
+    expect(wrapper.text()).toContain('332.7 t/s')
+    expect(wrapper.text()).toContain('344.8 t/s')
   })
 
   it('hides output rate when the total duration is unknown', () => {

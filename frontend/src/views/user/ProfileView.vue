@@ -60,16 +60,16 @@
 
         <ProfilePersonalApiKeyCard v-if="personalApiKeyEnabled" />
 
-        <UAlert
+        <div
           v-if="contactInfo"
-          color="neutral"
-          variant="outline"
-          icon="i-kubai-message-circle"
-          class="shadow-xs dark:shadow-none"
-          :title="t('common.contactSupport')"
-          :description="contactInfo"
-          :ui="{ description: 'font-medium wrap-anywhere' }"
-        />
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-default px-5 py-3.5 text-sm shadow-xs ring ring-default dark:shadow-none"
+        >
+          <span class="inline-flex items-center gap-2 font-medium text-muted">
+            <UIcon name="i-kubai-message-circle" class="size-4 shrink-0" aria-hidden="true" />
+            {{ t('common.contactSupport') }}
+          </span>
+          <span class="font-medium text-highlighted wrap-anywhere">{{ contactInfo }}</span>
+        </div>
       </div>
 
       <!-- Tab: Sign-In Methods & Bindings -->
@@ -99,8 +99,11 @@
         data-testid="profile-tab-panel-security"
         class="space-y-6"
       >
-        <ProfilePasswordForm />
-        <TwoFactorSuggestionBanner v-if="totpEnabled" storage-key="profile" />
+        <ProfilePasswordForm
+          :email-password-reset-eligible="Boolean(user?.email_password_reset_eligible)"
+          :user-email="user?.email ?? ''"
+          @password-set-by-email="onPasswordSetByEmail"
+        />
         <ProfileTotpCard
           :hide-when-disabled="!totpEnabled"
           @status-change="onTotpStatusChange"
@@ -161,7 +164,6 @@ import ProfileBalanceNotifyCard from '@/components/user/profile/ProfileBalanceNo
 import ProfileInfoCard from '@/components/user/profile/ProfileInfoCard.vue'
 import ProfilePasswordForm from '@/components/user/profile/ProfilePasswordForm.vue'
 import ProfileTotpCard from '@/components/user/profile/ProfileTotpCard.vue'
-import TwoFactorSuggestionBanner from '@/components/user/TwoFactorSuggestionBanner.vue'
 import ProfilePasskeyCard from '@/components/user/profile/ProfilePasskeyCard.vue'
 import ProfileKeyVerificationCard from '@/components/user/profile/ProfileKeyVerificationCard.vue'
 import ProfilePersonalApiKeyCard from '@/components/user/profile/ProfilePersonalApiKeyCard.vue'
@@ -191,6 +193,16 @@ const isSubsiteUserOnMainHost = computed(
 const totpStatusVersion = ref(0)
 function onTotpStatusChange(): void {
   totpStatusVersion.value += 1
+}
+const vmInstance = getCurrentInstance()
+function onPasswordSetByEmail(): void {
+  // Backend revoked all active sessions and uak_ upon setting password;
+  // clear local auth state so navigation to /login does not bounce back.
+  authStore.clearAuth()
+  const router = vmInstance?.proxy?.$router as { replace?: (to: string) => unknown } | undefined
+  if (typeof router?.replace === 'function') {
+    void router.replace('/login')
+  }
 }
 const activeTab = ref<ProfileTab>('profile')
 const tabsScrollRef = ref<HTMLElement | null>(null)

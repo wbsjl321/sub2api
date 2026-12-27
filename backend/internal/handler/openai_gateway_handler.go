@@ -212,6 +212,13 @@ func stripDeepSeekUnsupportedImages(c *gin.Context, apiKey *service.APIKey, mode
 	if !service.ShouldStripDeepSeekImages(platform, model) {
 		return body, 0
 	}
+	if c != nil && c.Request != nil {
+		if upstreamModel, ok := service.ResolvedUpstreamModelFromContext(c.Request.Context()); ok && upstreamModel != "" && upstreamModel != model {
+			if !service.ShouldStripDeepSeekImages(platform, upstreamModel) {
+				return body, 0
+			}
+		}
+	}
 	filtered, removed, changed, err := service.StripDeepSeekUnsupportedImageInputs(body, endpoint)
 	if err != nil || !changed {
 		return body, 0
@@ -1890,7 +1897,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						return
 					}
 					switchCount++
-					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
+					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr, switchCount, &oauth429FailoverState) {
 						retainedUsage.settle(openAISettleUsage(result, submitResponsesUsage))
 						h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
 						return
@@ -2714,7 +2721,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						return
 					}
 					switchCount++
-					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
+					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr, switchCount, &oauth429FailoverState) {
 						retainedUsage.settle(openAISettleUsage(result, submitMessagesUsage))
 						h.handleAnthropicFailoverExhausted(c, lastFailoverErr, streamStarted)
 						return
@@ -4508,7 +4515,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			return false
 		}
 		switchCount++
-		if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
+		if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr, switchCount, &oauth429FailoverState) {
 			closeOpenAIWSFailoverExhausted(c, wsConn, lastFailoverErr)
 			return false
 		}

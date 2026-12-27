@@ -116,6 +116,9 @@ export default {
       noAnomaliesDesc: 'No upstream rate anomalies, probe failures, low-balance pauses, or scheduling errors detected.',
       upstreamBalanceTitle: 'Upstream Balance',
       upstreamBalanceHint: 'Cached balances across self-operated accounts (split by currency)',
+      upstreamsTitle: 'Per-Upstream Balances',
+      upstreamsHint: 'Cached balances grouped by upstream host; click to view that upstream accounts',
+      upstreamDefaultHost: 'Default / Official upstream',
       viewUpstreamBalanceAccounts: 'View Upstream Balances',
       balanceAccountsCount: '{count} acct(s)',
       balanceHealthy: '{count} healthy',
@@ -496,7 +499,7 @@ export default {
     empty: 'No distributable groups enabled.',
     editTitle: 'Edit Pricing: {name}',
     enabledLabel: 'Show to users',
-    unconfiguredModalHint: 'This group has no markup yet (currently at platform floor rate with 0 spread). Confirm or raise your retail multiplier before publishing.',
+    unconfiguredModalHint: 'Currently at platform floor (0 spread). Confirm or raise your multiplier before publishing.',
     displayNameLabel: 'Display Name',
     displayNamePlaceholder: 'Enter custom group name for subsite users',
     displayNameHint: 'Shown to your subsite users across Model Plaza, API Keys, and Usage pages instead of the platform name.',
@@ -681,6 +684,12 @@ export default {
       moveUpAria: 'Move {name} up',
       moveDownAria: 'Move {name} down',
       saveSuccess: 'Group sort order saved'
+    },
+    rateChangeHints: {
+      label: 'Show Rate Change Hints',
+      hint: 'When enabled, rate edits show an ↑/↓ delta badge next to group rates for 48 hours on API Keys and Channel Status. Turn off to hide immediately.',
+      savedOn: 'Rate change hints enabled for users',
+      savedOff: 'Rate change hints hidden from users'
     },
     toggleHistory: {
       button: 'Publish/Hide History',
@@ -1292,7 +1301,7 @@ export default {
         errors: {
           methodRequired: 'Select a configured payout method',
           invalidAmount: 'Enter a valid withdrawal amount',
-          invalidPrecision: 'Withdrawal amount supports at most 2 decimal places',
+          invalidPrecision: 'Withdrawal amount must be a whole integer',
           belowMin: 'Minimum withdrawal amount is {min}',
           exceedsAvailable: 'Amount exceeds your available commission ({available})',
           debtBlocked: 'Withdrawals are blocked while refund debt is outstanding',
@@ -1973,7 +1982,7 @@ export default {
     enabledLabel: 'Enable Invite Rebate on This Subsite',
     enabledHint: 'When on, your subsite registration shows an optional invite code input, downstream users see the Affiliate entry, and recharges accrue rebates below. When off, entries are hidden and no new rebates accrue.',
     platformDisabledNotice: 'The global platform affiliate switch is currently OFF. Even if enabled here, no new referral rebates will accrue until the platform administrator re-enables it.',
-    disabledNotice: 'Invite rebate is currently off for this subsite: registration invite code input and the downstream Affiliate menu are hidden, and no new rebates will accrue until re-enabled.',
+    disabledNotice: 'Subsite invite rebate is off: invite entries are hidden and new rebates are paused until re-enabled.',
     pausedRateBadge: 'Paused (0%)',
     rateLabel: 'Subsite Rebate Rate (%)',
     ratePlaceholder: 'Leave empty to use platform default ({baseline}%)',

@@ -96,18 +96,44 @@ func TestShouldStripDeepSeekImagesRespectsModelVision(t *testing.T) {
 		want     bool
 	}{
 		{PlatformDeepseek, "deepseek-flash", false},
+		{PlatformDeepseek, "deepseek-flash[1m]", false},
+		{PlatformDeepseek, "deepseek-flash[1M]", false},
+		{PlatformDeepseek, "deepseek/deepseek-flash[1m]", false},
 		{PlatformDeepseek, "deepseek-v4.1-flash", false},
+		{PlatformDeepseek, "deepseek-v4.1-flash-1214", false},
 		{PlatformDeepseek, "deepseek-v4-flash", false},
 		{PlatformDeepseek, "deepseek-v4-flash-vision-exp", false},
+		{PlatformDeepseek, "deepseek-ocr", false},
+		{PlatformDeepseek, "deepseek/deepseek-ocr", false},
 		{PlatformDeepseek, "deepseek-v4-pro", true},
+		{PlatformDeepseek, "deepseek-v4-pro[1m]", true},
 		{PlatformDeepseek, "deepseek-v4-pro-0813", true},
+		{PlatformDeepseek, "deepseek-r1-distill-qwen-32b", true},
 		{PlatformDeepseek, "", true},
 		{PlatformDeepseek, "unknown-model", true},
+		{PlatformDeepseek, "minimax-m4", false},
+		{PlatformDeepseek, "MiniMax-M4", false},
+		{PlatformDeepseek, "kimi-k3.1-pro", false},
+		{PlatformDeepseek, "glm-5.3", false},
+		{PlatformDeepseek, "qwen4-max", false},
+		{PlatformDeepseek, "qwen3.8-omni-flash", false},
+		{PlatformDeepseek, "doubao-seedream-5.5", false},
+		{PlatformDeepseek, "claude-opus-5-5", false},
+		{PlatformDeepseek, "gpt-5.4", false},
+		{PlatformDeepseek, "gemini-3.8-flash", false},
+		{PlatformDeepseek, "grok-4.7", false},
+		{PlatformDeepseek, "[量]minimax-m4", false},
 		{PlatformOpenAI, "deepseek-flash", false},
 	}
 	for _, tc := range cases {
 		require.Equal(t, tc.want, ShouldStripDeepSeekImages(tc.platform, tc.model), "%s/%s", tc.platform, tc.model)
 	}
+	meta, ok := builtinDeepSeekModelMetadata("deepseek-flash[1m]")
+	require.True(t, ok, "builtinDeepSeekModelMetadata must normalize trailing [1m]")
+	require.Contains(t, meta.InputModalities, "image")
+	metaUpper, okUpper := builtinDeepSeekModelMetadata("deepseek/deepseek-flash[1M]")
+	require.True(t, okUpper, "builtinDeepSeekModelMetadata must normalize trailing [1M]")
+	require.Contains(t, metaUpper.InputModalities, "image")
 }
 
 func TestStripDeepSeekUnsupportedImageInputsPreservesPromptCachePrefixBytes(t *testing.T) {

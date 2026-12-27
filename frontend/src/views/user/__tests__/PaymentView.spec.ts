@@ -6,6 +6,7 @@ import { formatPaymentAmount } from '@/components/payment/currency'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import ConsoleTabs from '@/components/common/ConsoleTabs.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type { CheckoutInfoResponse, MethodLimit, SubscriptionPlan } from '@/types/payment'
@@ -492,7 +493,14 @@ describe('PaymentView recharge center visibility', () => {
     const tabs = wrapper.getComponent(ConsoleTabs)
     expect(tabs.props('items').map((item: { key: string }) => item.key)).toEqual(['rechargeCenter', 'recharge'])
     expect(tabs.props('modelValue')).toBe('rechargeCenter')
-    expect(wrapper.get('iframe').attributes('src')).toContain('https://payment.example.test/recharge')
+    const iframe = wrapper.get('iframe')
+    expect(iframe.attributes('src')).toContain('https://payment.example.test/recharge')
+    expect(iframe.attributes('sandbox')).toBe(
+      'allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox'
+    )
+    expect(iframe.attributes('sandbox')).not.toContain('allow-top-navigation')
+    expect(iframe.attributes('allow')).toBe('payment *')
+    expect(iframe.attributes('allow')).not.toContain('clipboard-write')
     expect(zh.payment.tabRechargeCenter).toBe('支付宝 / 微信')
     expect(zh.payment.rechargeCenterTitle).toBe('支付宝 / 微信')
     expect(createOrder).not.toHaveBeenCalled()
@@ -767,7 +775,7 @@ describe('PaymentView administrator tab layout', () => {
 
     authState.isAdmin = true
     const adminWrapper = await mountLayout()
-    expect(adminWrapper.get('[data-test="payment-tabs-admin-hint"]').text()).toContain('payment.tabAdmin.dragHint')
+    expect(adminWrapper.get('[data-test="payment-tabs-admin-hint"]').getComponent(HelpTooltip).props('content')).toBe('payment.tabAdmin.dragHint')
     expect(adminWrapper.getComponent(ConsoleTabs).props('reorderable')).toBe(true)
   })
 

@@ -116,6 +116,9 @@ export default {
       noAnomaliesDesc: '当前未检测到上游倍率异常、余额告警或调度故障账号。',
       upstreamBalanceTitle: '自营上游余额',
       upstreamBalanceHint: '仅汇总已探测到余额的自营账号（按币种分列）',
+      upstreamsTitle: '各上游余额',
+      upstreamsHint: '按上游地址汇总缓存余额，点击可跳转到该上游的账号',
+      upstreamDefaultHost: '默认 / 官方上游',
       viewUpstreamBalanceAccounts: '查看上游余额',
       balanceAccountsCount: '{count} 个账号',
       balanceHealthy: '正常 {count}',
@@ -496,7 +499,7 @@ export default {
     empty: '暂无可分销分组',
     editTitle: '编辑分组：{name}',
     enabledLabel: '对下级开放此分组',
-    unconfiguredModalHint: '该分组当前尚未设置加价（等于平台底价，差额为 0），建议确认或调高分站倍率后再保存公开，避免未配置倍率直接流出。',
+    unconfiguredModalHint: '当前等于平台底价（差额 0），请确认或调高倍率后再公开。',
     displayNameLabel: '展示名称',
     displayNamePlaceholder: '输入面向分站用户的自定义分组名称',
     displayNameHint: '分站用户在模型广场、创建密钥、用量统计等页面看到此自定义名称，不暴露主站原分组名。',
@@ -681,6 +684,12 @@ export default {
       moveUpAria: '上移 {name}',
       moveDownAria: '下移 {name}',
       saveSuccess: '分组排序已保存'
+    },
+    rateChangeHints: {
+      label: '展示倍率变动提示',
+      hint: '开启后，修改分组倍率 48 小时内会在用户端创建密钥与通道状态旁显示 ↑/↓ 变动幅度；关闭后立即隐藏。',
+      savedOn: '已开启用户端倍率变动提示',
+      savedOff: '已隐藏用户端倍率变动提示'
     },
     toggleHistory: {
       button: '上架/下架记录',
@@ -1292,7 +1301,7 @@ export default {
         errors: {
           methodRequired: '请选择已配置的收款方式',
           invalidAmount: '请输入有效的提现金额',
-          invalidPrecision: '提现金额最多支持两位小数（分）',
+          invalidPrecision: '提现金额仅支持正整数，不支持小数',
           belowMin: '单笔提现金额不能低于 {min}',
           exceedsAvailable: '提现金额不能超过当前可提现佣金 {available}',
           debtBlocked: '存在待抵扣退款欠款，清零前暂无法发起提现',
@@ -1973,7 +1982,7 @@ export default {
     enabledLabel: '开启本分站邀请返利',
     enabledHint: '开启后，本分站注册页显示邀请码输入框、下级用户可见「邀请返利」入口并按下方比例结算返利；关闭后将隐藏入口且不产生新返利。',
     platformDisabledNotice: '平台全局邀请返利总开关当前处于关闭状态：即使分站已开启，系统也不会产生新的邀请返利入账，请联系平台管理员确认。',
-    disabledNotice: '分站邀请返利当前已关闭：注册页邀请码输入与下级用户的「邀请返利」菜单已隐藏，暂不产生新的邀请返利入账；重新开启后下方配置将自动恢复生效。',
+    disabledNotice: '分站邀请返利已关闭：已隐藏邀请入口且暂停新返利，重新开启后恢复。',
     pausedRateBadge: '已关闭 (0%)',
     rateLabel: '分站默认返利比例 (%)',
     ratePlaceholder: '留空则沿用平台默认（{baseline}%）',

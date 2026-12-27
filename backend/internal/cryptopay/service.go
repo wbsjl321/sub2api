@@ -2296,6 +2296,13 @@ type SharedDepositChainInfo struct {
 // OKXC2CRateCacheTTLSeconds exposes the 10-minute OKX C2C cache TTL in seconds.
 const OKXC2CRateCacheTTLSeconds = int(usdtrate.CacheTTL / time.Second)
 
+// SanitizeRateError scrubs URLs, credential pairs, and long hex strings from
+// rate diagnostic messages so handlers outside internal/cryptopay can expose
+// safe errors without importing internal/cryptopay/rpc directly.
+func SanitizeRateError(message string) string {
+	return rpc.SanitizeNodeMessage(message)
+}
+
 // CreditRatePreview summarizes the active or previewed USDT conversion rate
 // for the admin panel.
 type CreditRatePreview struct {
@@ -2558,7 +2565,7 @@ const nativeReferencePriceTimeout = 2 * time.Second
 func (s *Service) DepositInfo(ctx context.Context, userID int64) (*DepositInfo, error) {
 	cfg := s.freshConfig(ctx)
 	hdEnabled := cfg.Enabled
-	sharedEnabled := cfg.SharedAddressEnabled()
+	sharedEnabled := !SharedAddressEnvDisabled() && cfg.SharedAddressEnabled()
 	if !hdEnabled && !sharedEnabled {
 		return &DepositInfo{Enabled: false, HDEnabled: false, Chains: []DepositChain{}}, nil
 	}
@@ -2583,13 +2590,7 @@ func (s *Service) DepositInfo(ctx context.Context, userID int64) (*DepositInfo, 
 			assigned, err = s.addresses.GetOrAssign(ctx, userID, families...)
 		}
 		if err != nil {
-			if !sharedEnabled {
-				return nil, err
-			}
-			slog.Warn("[cryptopay] HD deposit address assignment failed; returning shared_address checkout only",
-				"user_id", userID, "error", rpc.SanitizeNodeMessage(err.Error()))
-			cfg.Enabled = false
-			assigned = nil
+			return nil, err
 		}
 	}
 	info := buildDepositInfo(cfg, assigned)

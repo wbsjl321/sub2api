@@ -1745,9 +1745,6 @@ func chatMessageToResponsesOutput(message ChatMessage, customTools, functionTool
 			}},
 		})
 	}
-	if text == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 && len(inlineCalls) == 0 {
-		text = reasoning
-	}
 	if text != "" || len(message.ToolCalls) == 0 {
 		outputs = append(outputs, ResponsesOutput{
 			Type: "message",
@@ -1951,6 +1948,11 @@ func ChatUsageToResponsesUsage(usage *ChatUsage) *ResponsesUsage {
 	return out
 }
 
+type closedChatReasoningItem struct {
+	Index int
+	Item  ResponsesOutput
+}
+
 // ChatCompletionsToResponsesStreamState tracks state while converting Chat
 // Completions SSE chunks into Responses SSE events.
 type ChatCompletionsToResponsesStreamState struct {
@@ -1967,14 +1969,17 @@ type ChatCompletionsToResponsesStreamState struct {
 	// the order of items in the final response.output array.
 	nextOutputIndex int
 
-	// Reasoning item lifecycle. DeepSeek-style upstreams stream all
-	// reasoning_content before any content, so reasoning is modeled as its own
-	// "reasoning" output item that must be opened (output_item.added) before any
-	// reasoning delta and closed before the message/tool items open.
-	ReasoningItemID string
-	ReasoningIndex  int
-	ReasoningOpen   bool
-	ReasoningDone   bool
+	// Reasoning item lifecycle. DeepSeek-style upstreams usually stream
+	// reasoning_content before content, but interleaved reasoning deltas or
+	// post-text inline <think> blocks may arrive after a reasoning item closed;
+	// each reasoning block gets its own output_index and unique item ID so
+	// closed items never receive late deltas and thinking never leaks into text.
+	ReasoningItemID      string
+	ReasoningIndex       int
+	ReasoningOpen        bool
+	ReasoningDone        bool
+	currentReasoning     strings.Builder
+	closedReasoningItems []closedChatReasoningItem
 
 	// Message item + output_text content-part lifecycle.
 	MessageItemID string
@@ -2153,6 +2158,7 @@ func ChatCompletionsChunkToResponsesEvents(
 		reasoning := choice.Delta.reasoningText()
 		if reasoning != nil && *reasoning != "" {
 			events = append(events, ensureChatReasoningItem(state)...)
+			_, _ = state.currentReasoning.WriteString(*reasoning)
 			_, _ = state.Reasoning.WriteString(*reasoning)
 			events = append(events, chatToResponsesEvent(state, "response.reasoning_summary_text.delta", &ResponsesStreamEvent{
 				OutputIndex:  state.ReasoningIndex,
@@ -2250,11 +2256,11 @@ func FinalizeChatCompletionsResponsesStream(state *ChatCompletionsToResponsesStr
 	events = append(events, callEvents...)
 
 	// Close a reasoning item that never transitioned to content (reasoning-only
-	// or empty completion). Never synthesize fallback text on content_filter refusal.
+	// or empty completion). Never copy reasoning into visible output_text:
+	// Responses clients render the reasoning item separately, and duplicating
+	// truncated or reasoning-only thoughts into message text pollutes the reply
+	// and subsequent conversation history.
 	events = append(events, closeChatReasoningItem(state)...)
-	if state.FinishReason != "content_filter" {
-		events = append(events, synthesizeChatReasoningFallbackMessage(state)...)
-	}
 
 	if state.MessageItemID != "" {
 		if state.TextPartOpen {
@@ -2380,13 +2386,10 @@ func emitChatInlineThink(state *ChatCompletionsToResponsesStreamState, thinking,
 	if state == nil || (thinking == "" && text == "") {
 		return nil
 	}
-	if thinking != "" && state.ReasoningDone {
-		text = thinking + text
-		thinking = ""
-	}
 	var events []ResponsesStreamEvent
 	if thinking != "" {
 		events = append(events, ensureChatReasoningItem(state)...)
+		_, _ = state.currentReasoning.WriteString(thinking)
 		_, _ = state.Reasoning.WriteString(thinking)
 		events = append(events, chatToResponsesEvent(state, "response.reasoning_summary_text.delta", &ResponsesStreamEvent{
 			OutputIndex:  state.ReasoningIndex,
@@ -2428,14 +2431,17 @@ func ensureChatToResponsesCreated(state *ChatCompletionsToResponsesStreamState) 
 	})}
 }
 
-// ensureChatReasoningItem opens the reasoning output item (output_item.added +
-// reasoning_summary_part.added) before the first reasoning delta. Codex renders
-// streaming reasoning only when this summary-part lifecycle is present.
+// ensureChatReasoningItem opens a reasoning output item (output_item.added +
+// reasoning_summary_part.added) before the first reasoning delta of a block.
+// If a previous reasoning item already closed, opens a fresh item with a new
+// output_index and unique ID rather than emitting deltas onto a closed item.
 func ensureChatReasoningItem(state *ChatCompletionsToResponsesStreamState) []ResponsesStreamEvent {
-	if state.ReasoningOpen || state.ReasoningDone {
+	if state.ReasoningOpen {
 		return nil
 	}
 	state.ReasoningOpen = true
+	state.ReasoningDone = false
+	state.currentReasoning.Reset()
 	state.ReasoningItemID = generateItemID()
 	state.ReasoningIndex = state.allocOutputIndex()
 	return []ResponsesStreamEvent{
@@ -2460,7 +2466,18 @@ func closeChatReasoningItem(state *ChatCompletionsToResponsesStreamState) []Resp
 	}
 	state.ReasoningOpen = false
 	state.ReasoningDone = true
-	reasoning := state.Reasoning.String()
+	reasoning := state.currentReasoning.String()
+	doneItem := ResponsesOutput{
+		Type:    "reasoning",
+		ID:      state.ReasoningItemID,
+		Status:  "completed",
+		Content: []ResponsesContentPart{{Type: "reasoning_text", Text: reasoning}},
+		Summary: []ResponsesSummary{{Type: "summary_text", Text: reasoning}},
+	}
+	state.closedReasoningItems = append(state.closedReasoningItems, closedChatReasoningItem{
+		Index: state.ReasoningIndex,
+		Item:  doneItem,
+	})
 	return []ResponsesStreamEvent{
 		chatToResponsesEvent(state, "response.reasoning_summary_text.done", &ResponsesStreamEvent{
 			OutputIndex:  state.ReasoningIndex,
@@ -2476,42 +2493,9 @@ func closeChatReasoningItem(state *ChatCompletionsToResponsesStreamState) []Resp
 		}),
 		chatToResponsesEvent(state, "response.output_item.done", &ResponsesStreamEvent{
 			OutputIndex: state.ReasoningIndex,
-			Item: &ResponsesOutput{
-				Type:    "reasoning",
-				ID:      state.ReasoningItemID,
-				Status:  "completed",
-				Content: []ResponsesContentPart{{Type: "reasoning_text", Text: reasoning}},
-				Summary: []ResponsesSummary{{Type: "summary_text", Text: reasoning}},
-			},
+			Item:        &doneItem,
 		}),
 	}
-}
-
-func synthesizeChatReasoningFallbackMessage(state *ChatCompletionsToResponsesStreamState) []ResponsesStreamEvent {
-	if state == nil ||
-		state.MessageItemID != "" ||
-		state.Text.Len() > 0 ||
-		state.Reasoning.Len() == 0 ||
-		len(state.ToolCalls) > 0 {
-		return nil
-	}
-
-	text := state.Reasoning.String()
-	if strings.TrimSpace(text) == "" {
-		return nil
-	}
-
-	var events []ResponsesStreamEvent
-	events = append(events, ensureChatToResponsesMessageItem(state)...)
-	events = append(events, ensureChatToResponsesTextPart(state)...)
-	_, _ = state.Text.WriteString(text)
-	events = append(events, chatToResponsesEvent(state, "response.output_text.delta", &ResponsesStreamEvent{
-		OutputIndex:  state.MessageIndex,
-		ContentIndex: 0,
-		Delta:        text,
-		ItemID:       state.MessageItemID,
-	}))
-	return events
 }
 
 func ensureChatToResponsesMessageItem(state *ChatCompletionsToResponsesStreamState) []ResponsesStreamEvent {
@@ -2760,7 +2744,13 @@ func (state *ChatCompletionsToResponsesStreamState) chatOutput(toolEvents []Resp
 			}
 		}
 	} else {
-		if state.Reasoning.Len() > 0 {
+		if len(state.closedReasoningItems) > 0 {
+			for _, closed := range state.closedReasoningItems {
+				item := closed.Item
+				item.Status = ""
+				outputs[closed.Index] = item
+			}
+		} else if state.Reasoning.Len() > 0 {
 			outputs[state.ReasoningIndex] = ResponsesOutput{
 				Type: "reasoning", ID: state.ReasoningItemID,
 				Content: []ResponsesContentPart{{Type: "reasoning_text", Text: state.Reasoning.String()}},

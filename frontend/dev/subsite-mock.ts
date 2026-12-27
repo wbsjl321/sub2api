@@ -138,6 +138,7 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
     txt_record_host: `_kedaya-verify.${domain}`, cname_target: effectiveCnameTarget(),
     dns_verified_at: null, cert_checked_at: null, is_primary: false, ...overrides,
   })
+  const showRateChangeHintsBySubsite = new Map<number, boolean>()
   const subsites: AdminSubsiteItem[] = [
     {
       id: 101, owner_user_id: ownerUser.id, owner_email: ownerUser.email, owner_username: ownerUser.username,
@@ -1382,6 +1383,7 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
         footer_text: s.footer_text || '',
         model_plaza_description: s.model_plaza_description || '',
         show_main_announcements: true,
+        show_rate_change_hints: showRateChangeHintsBySubsite.get(s.id) ?? true,
         rebate_mode: s.rebate_mode,
         max_markup_ratio: s.max_markup_ratio,
         commission_freeze_days: s.commission_freeze_days,
@@ -2609,14 +2611,18 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
             throw new PreviewError(409, '分站存在未结清欠款，暂无法提现', 'SUBSITE_DEBT_OUTSTANDING')
           }
           const rawAmt = Number(body.amount)
-          if (!Number.isFinite(rawAmt) || Math.abs(Math.round(rawAmt * 100) - rawAmt * 100) > 1e-6) {
-            throw new PreviewError(400, '提现金额最多支持两位小数', 'SUBSITE_WITHDRAWAL_AMOUNT_PRECISION')
+          if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
+            throw new PreviewError(400, '请输入有效的正整数提现金额', 'SUBSITE_WITHDRAWAL_AMOUNT_INVALID')
           }
-          const amount = Number(rawAmt.toFixed(2))
-          if (amount < minWithdrawalAmount) {
+          if (!Number.isInteger(rawAmt)) {
+            throw new PreviewError(400, '提现金额仅支持正整数，不支持小数', 'SUBSITE_WITHDRAWAL_AMOUNT_PRECISION')
+          }
+          const amount = rawAmt
+          const effectiveMin = Math.max(1, Math.ceil(minWithdrawalAmount - 1e-9))
+          if (amount < effectiveMin) {
             throw new PreviewError(
               400,
-              `提现金额不能低于 $${minWithdrawalAmount.toFixed(2)}`,
+              `提现金额不能低于 $${effectiveMin.toFixed(2)}`,
               'SUBSITE_WITHDRAWAL_AMOUNT_TOO_LOW',
             )
           }
@@ -2723,16 +2729,30 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
             footer_text: s.footer_text || '',
             model_plaza_description: s.model_plaza_description || '',
             show_main_announcements: true,
+            show_rate_change_hints: showRateChangeHintsBySubsite.get(s.id) ?? true,
           }
         }
         if (method === 'PUT') {
-          s.site_name = String(body.site_name || s.site_name).trim()
-          s.site_subtitle = typeof body.site_subtitle === 'string' ? body.site_subtitle.trim() : (s.site_subtitle || '')
-          s.logo_url = String(body.logo_url || '').trim()
-          s.contact_url = String(body.contact_url || '').trim()
-          s.footer_text = String(body.footer_text || '').trim()
+          if (typeof body.site_name === 'string' && body.site_name.trim()) {
+            s.site_name = body.site_name.trim()
+          }
+          if (typeof body.site_subtitle === 'string') {
+            s.site_subtitle = body.site_subtitle.trim()
+          }
+          if (typeof body.logo_url === 'string') {
+            s.logo_url = body.logo_url.trim()
+          }
+          if (typeof body.contact_url === 'string') {
+            s.contact_url = body.contact_url.trim()
+          }
+          if (typeof body.footer_text === 'string') {
+            s.footer_text = body.footer_text.trim()
+          }
           if (typeof body.model_plaza_description === 'string') {
             s.model_plaza_description = body.model_plaza_description.trim()
+          }
+          if (typeof body.show_rate_change_hints === 'boolean') {
+            showRateChangeHintsBySubsite.set(s.id, body.show_rate_change_hints)
           }
           s.updated_at = new Date().toISOString()
           recordAudit(s.id, 'subsite.brand.update', 'subsite', String(s.id))
@@ -2744,6 +2764,7 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
             footer_text: s.footer_text,
             model_plaza_description: s.model_plaza_description || '',
             show_main_announcements: body.show_main_announcements !== false,
+            show_rate_change_hints: showRateChangeHintsBySubsite.get(s.id) ?? true,
           }
         }
       }
@@ -6001,14 +6022,18 @@ export function createSubsiteMock(now: Date, ownerUser: User, groups: Group[], a
             throw new PreviewError(400, '请先输入 6 位邮箱验证码', 'PAYOUT_VERIFICATION_REQUIRED')
           }
           const rawAmt = Number(body.amount)
-          if (!Number.isFinite(rawAmt) || Math.abs(Math.round(rawAmt * 100) - rawAmt * 100) > 1e-6) {
-            throw new PreviewError(400, '提现金额最多支持两位小数', 'WITHDRAWAL_AMOUNT_PRECISION')
+          if (!Number.isFinite(rawAmt) || rawAmt <= 0) {
+            throw new PreviewError(400, '请输入有效的正整数提现金额', 'WITHDRAWAL_AMOUNT_INVALID')
           }
-          const amount = Number(rawAmt.toFixed(2))
-          if (amount < affiliateMinWithdrawalAmount) {
+          if (!Number.isInteger(rawAmt)) {
+            throw new PreviewError(400, '提现金额仅支持正整数，不支持小数', 'WITHDRAWAL_AMOUNT_PRECISION')
+          }
+          const amount = rawAmt
+          const effectiveMin = Math.max(1, Math.ceil(affiliateMinWithdrawalAmount - 1e-9))
+          if (amount < effectiveMin) {
             throw new PreviewError(
               400,
-              `提现金额不能低于 $${affiliateMinWithdrawalAmount.toFixed(2)}`,
+              `提现金额不能低于 $${effectiveMin.toFixed(2)}`,
               'WITHDRAWAL_AMOUNT_TOO_LOW',
             )
           }

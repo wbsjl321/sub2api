@@ -758,7 +758,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				}
 				responsesLiteParallelToolCallsRetryTried = true
 			}
-			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
+			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBodyForAccount(account, resp.StatusCode, body, probeBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
 			} else if changed && rejectedFieldRetryState.Allow(retryBody) {
 				body = retryBody
@@ -1534,7 +1534,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 		AccountID:            account.ID,
 		AccountName:          account.Name,
 		UpstreamStatusCode:   resp.StatusCode,
-		UpstreamRequestID:    resp.Header.Get("x-request-id"),
+		UpstreamRequestID:    ResolveOpsUpstreamRequestIDFromHeaders(account, resp.Header),
 		Passthrough:          true,
 		Kind:                 "failover",
 		Message:              upstreamMsg,
@@ -1650,7 +1650,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 		AccountID:            account.ID,
 		AccountName:          account.Name,
 		UpstreamStatusCode:   resp.StatusCode,
-		UpstreamRequestID:    resp.Header.Get("x-request-id"),
+		UpstreamRequestID:    ResolveOpsUpstreamRequestIDFromHeaders(account, resp.Header),
 		Passthrough:          true,
 		Kind:                 "http_error",
 		Message:              upstreamMsg,
@@ -2450,7 +2450,7 @@ func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 	switch {
 	case isOpenAIStrongSessionRequiredError(payload):
 		return http.StatusForbidden
-	case strings.Contains(combined, "rate_limit"):
+	case code == "usage_limit_reached", errType == "usage_limit_reached", strings.Contains(combined, "rate_limit"):
 		return http.StatusTooManyRequests
 	case strings.Contains(errType, "invalid_request"):
 		return http.StatusBadRequest
@@ -2956,6 +2956,7 @@ func (s *OpenAIGatewayService) newOpenAIStreamFailoverErrorWithModel(
 		classificationHeaders = nil
 	}
 	failoverErr := s.newOpenAIAccountFailoverErrorWithClassificationHeaders(account, statusCode, headers, classificationHeaders, payload, message, shouldDisable, retryableOnSameAccount)
+	failoverErr.streamUsageLimitReached = isOpenAIUsageLimitReachedError(payload)
 	if failoverErr.IsCredentialFailure() ||
 		failoverErr.RequestScopedTransient ||
 		failoverErr.Reason == OpenAISubscriptionSharingUnsupportedCapabilityReason ||
@@ -3023,7 +3024,7 @@ func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 	upstreamRequestID := ""
 	if resp != nil {
 		headers = resp.Header
-		upstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
+		upstreamRequestID = ResolveOpsUpstreamRequestIDFromHeaders(account, resp.Header)
 	}
 	return s.newOpenAIStreamFailoverErrorWithModel(c, account, passthrough, upstreamRequestID, payload, message, firstNonEmpty(canonicalModel...), headers)
 }
@@ -3052,6 +3053,10 @@ func (s *OpenAIGatewayService) reportOpenAIStreamOutputHoldTopUpFailure(c *gin.C
 }
 
 func (s *OpenAIGatewayService) resolveOpenAIPassthroughStreamInterval(c *gin.Context, account *Account) time.Duration {
+	return s.resolveOpenAIPassthroughStreamIntervalForBody(c, account, nil)
+}
+
+func (s *OpenAIGatewayService) resolveOpenAIPassthroughStreamIntervalForBody(c *gin.Context, account *Account, body io.Reader) time.Duration {
 	cfgIntervalSec := 0
 	if s != nil && s.cfg != nil {
 		cfgIntervalSec = s.cfg.Gateway.StreamDataIntervalTimeout
@@ -3061,7 +3066,7 @@ func (s *OpenAIGatewayService) resolveOpenAIPassthroughStreamInterval(c *gin.Con
 	if !persistentStream && account != nil && account.Platform == PlatformGrok {
 		streamInterval = resolveGrokStreamIdleTimeout(cfgIntervalSec)
 	}
-	return streamInterval
+	return applyDeepSeekStreamIntervalOverride(account, body, streamInterval)
 }
 
 func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
@@ -3077,7 +3082,11 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	if s.cfg != nil {
 		cfgKeepaliveSec = s.cfg.Gateway.StreamKeepaliveInterval
 	}
-	streamInterval := s.resolveOpenAIPassthroughStreamInterval(c, account)
+	var respBody io.Reader
+	if resp != nil {
+		respBody = resp.Body
+	}
+	streamInterval := s.resolveOpenAIPassthroughStreamIntervalForBody(c, account, respBody)
 	keepaliveInterval := streamengine.ResolveKeepaliveInterval(cfgKeepaliveSec)
 	return s.handleStreamingResponsePassthroughWithIntervals(
 		ctx, resp, c, account, startTime, originalModel, mappedModel,
@@ -3189,7 +3198,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithIntervals(
 	evictStickySession := false
 	var bareErrorPayload []byte
 	bareErrorAccountSideEffectsPending := false
-	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
+	upstreamRequestID := ResolveOpsUpstreamRequestIDFromHeaders(account, resp.Header)
 	// 流式预扣补扣：仅当请求持有活动的预扣 guard 且带输出补扣 tracker 时非空。
 	// 逐帧仅做整数累加，跨输出窗口时才原子补扣一次，补扣失败中止上游流。
 	streamBalanceGuardCtx, streamBalanceGuard := balancePreauthorizationGuardForRequest(ctx, c)

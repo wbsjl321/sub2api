@@ -63,13 +63,9 @@
       </div>
     </div>
 
-    <UAlert
-      v-if="!channelId"
-      color="neutral"
-      variant="subtle"
-      icon="i-kubai-info"
-      :title="t('upstreamChannels.apiKeys.noChannelHint')"
-    />
+    <p v-if="!channelId" class="py-4 text-sm text-muted">
+      {{ t('upstreamChannels.apiKeys.noChannelHint') }}
+    </p>
     <UAlert
       v-if="error"
       role="alert"
@@ -442,6 +438,8 @@
     <BaseDialog
       :show="importTarget !== null"
       :title="t('upstreamChannels.apiKeys.importTitle')"
+      :help="t('upstreamChannels.apiKeys.importDescription')"
+      help-width-class="w-72"
       @close="closeImport"
     >
       <div class="space-y-4">
@@ -451,7 +449,6 @@
           {{ selectedChannel?.name }} · {{ importTarget.name || `#${importTarget.id}` }}
           <span v-if="importTarget.group_name"> · {{ importTarget.group_name }}</span>
         </div>
-        <p class="text-xs leading-5 text-muted">{{ t('upstreamChannels.apiKeys.importDescription') }}</p>
         <div class="grid gap-3 sm:grid-cols-2">
           <UFormField :label="t('upstreamChannels.apiKeys.importAccountName')">
             <UInput v-model="importForm.name" class="w-full" />

@@ -524,12 +524,18 @@
           </div>
         </div>
 
-        <div v-if="activeMobileAgent.tips.length" class="mt-6 max-w-3xl rounded-2xl border border-primary/25 bg-primary/10 p-4.5 sm:p-5">
-          <h3 class="text-[15px] font-semibold text-highlighted">{{ t('docs.agentSetup.tipsTitle') }}</h3>
-          <ul class="mt-2.5 list-disc space-y-2 pl-5 text-[14.5px] leading-7 text-default sm:text-[15px]">
+        <details
+          v-if="activeMobileAgent.tips.length"
+          class="agent-details group mt-6 max-w-3xl rounded-2xl border border-primary/25 bg-primary/10"
+        >
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-4.5 py-3.5 text-[15px] font-semibold text-highlighted sm:px-5">
+            <span>{{ t('docs.agentSetup.tipsTitle') }}</span>
+            <UIcon name="i-kubai-chevron-down" class="size-4 shrink-0 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <ul class="list-disc space-y-2 border-t border-primary/20 px-4.5 pb-4.5 pt-3.5 pl-9 text-[14.5px] leading-7 text-default sm:px-5 sm:pl-10 sm:text-[15px]">
             <li v-for="tip in activeMobileAgent.tips" :key="tip">{{ tip }}</li>
           </ul>
-        </div>
+        </details>
       </section>
 
       <!-- Mobile Client FAQ -->
@@ -1224,14 +1230,19 @@
           <div class="rounded-2xl border border-default bg-default p-5 shadow-2xs dark:border-accented/85">
             <div class="flex flex-wrap items-start justify-between gap-4">
               <div class="min-w-0 flex-1">
-                <h3 class="text-[18px] font-semibold text-highlighted">
-                  {{ t('docs.agentSetup.ccsCompactTitle', { agent: activeAgent.name }) }}
-                </h3>
-                <p class="mt-1.5 text-[14.5px] leading-6 text-muted">
+                <div class="flex items-center">
+                  <h3 class="text-[18px] font-semibold text-highlighted">
+                    {{ t('docs.agentSetup.ccsCompactTitle', { agent: activeAgent.name }) }}
+                  </h3>
+                  <HelpTooltip
+                    trigger="auto"
+                    :content="t('docs.agentSetup.ccsCompactDesc')"
+                    :aria-label="t('docs.agentSetup.ccsCompactTitle', { agent: activeAgent.name })"
+                    width-class="w-72"
+                  />
+                </div>
+                <p class="mt-1.5 text-[14px] leading-6 text-muted">
                   {{ activeAgent.ccSwitch.installNote }}
-                </p>
-                <p class="mt-1.5 text-[13.5px] leading-6 text-muted">
-                  {{ t('docs.agentSetup.ccsCompactDesc') }}
                 </p>
               </div>
             </div>
@@ -1467,12 +1478,18 @@
           </div>
         </div>
 
-        <div v-if="activeAgent.tips.length" class="mt-7 max-w-3xl rounded-2xl border border-primary/25 bg-primary/10 p-5">
-          <h3 class="text-[15px] font-semibold text-highlighted">{{ t('docs.agentSetup.tipsTitle') }}</h3>
-          <ul class="mt-2.5 list-disc space-y-2 pl-5 text-[15px] leading-7 text-default">
+        <details
+          v-if="activeAgent.tips.length"
+          class="agent-details group mt-7 max-w-3xl rounded-2xl border border-primary/25 bg-primary/10"
+        >
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-3.5 text-[15px] font-semibold text-highlighted">
+            <span>{{ t('docs.agentSetup.tipsTitle') }}</span>
+            <UIcon name="i-kubai-chevron-down" class="size-4 shrink-0 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <ul class="list-disc space-y-2 border-t border-primary/20 px-5 pb-5 pt-3.5 pl-10 text-[15px] leading-7 text-default">
             <li v-for="tip in activeAgent.tips" :key="tip">{{ tip }}</li>
           </ul>
-        </div>
+        </details>
       </section>
 
       <!-- FAQ -->
@@ -1783,13 +1800,16 @@
 
             <!-- Quick-Copy Gateway URLs -->
             <div class="rounded-2xl border border-default bg-default p-4 shadow-2xs dark:border-accented/85 sm:p-5">
-              <div class="mb-3">
+              <div class="mb-3 flex items-center">
                 <h3 class="text-[14.5px] font-semibold text-highlighted">
                   {{ t('docs.agentSetup.mobileQuickUrlsTitle') }}
                 </h3>
-                <p class="mt-0.5 text-xs text-muted">
-                  {{ t('docs.agentSetup.mobileQuickUrlsHint') }}
-                </p>
+                <HelpTooltip
+                  trigger="auto"
+                  :content="t('docs.agentSetup.mobileQuickUrlsHint')"
+                  :aria-label="t('docs.agentSetup.mobileQuickUrlsTitle')"
+                  width-class="w-72"
+                />
               </div>
               <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-3">
                 <div
@@ -1826,14 +1846,9 @@
         <!-- Mobile Section 2: Pick Your Mobile App (4 Curated Native Clients) -->
         <section id="mobile-apps" data-testid="mobile-apps-section" class="mb-16 scroll-mt-36">
           <div class="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h2 class="text-[24px] font-semibold leading-[1.2] tracking-[-0.025em] text-highlighted sm:text-[32px]">
-                {{ t('docs.agentSetup.mobileAppsTitle') }}
-              </h2>
-              <p class="mt-2 text-[15px] leading-7 text-muted">
-                {{ t('docs.agentSetup.mobileAppsSubtitle') }}
-              </p>
-            </div>
+            <h2 class="text-[24px] font-semibold leading-[1.2] tracking-[-0.025em] text-highlighted sm:text-[32px]">
+              {{ t('docs.agentSetup.mobileAppsTitle') }}
+            </h2>
             <span class="text-sm tabular-nums text-dimmed">
               {{ t('docs.agentSetup.matchedCount', { count: catalog.mobileAgents.length, total: catalog.mobileAgents.length }) }}
             </span>
@@ -2409,6 +2424,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AgentBrandIcon from '@/components/docs/AgentBrandIcon.vue'
 import AgentMobileProtocolMatrix from '@/components/docs/AgentMobileProtocolMatrix.vue'
 import DocsApiKeyBar from '@/components/docs/DocsApiKeyBar.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const CcSwitchInteractiveDemo = defineAsyncComponent(
   () => import('@/components/docs/CcSwitchInteractiveDemo.vue'),
@@ -2437,6 +2453,7 @@ import {
   extractPlazaModelsForMobileProtocol,
   getAgentSetupCatalog,
   normalizeDeviceMode,
+  rankAgentLiveModels,
   resolveAgentDeviceForId,
   resolveAgentGuide,
   resolveMobileAgentGuide,
@@ -2560,6 +2577,7 @@ const liveApiKey = ref('')
 const maskKeyDisplay = ref(false)
 const liveModels = ref<string[]>([])
 const liveModelsSource = ref<'v1' | 'v1beta' | null>(null)
+const autoFilledDesktopModel = ref('')
 const autoFilledMobileModel = ref('')
 const plazaGroups = ref<ModelPlazaGroup[]>([])
 let plazaAbort: AbortController | null = null
@@ -2780,14 +2798,17 @@ function resolveMobileLiveModelsPool(
   if (proto.id === 'gemini') {
     // Native /v1beta discovery may include bridge models without a gemini- prefix;
     // /v1/models lists must not leak non-Gemini models into the Gemini native tab.
-    const pool = source === 'v1beta' ? [...models] : models.filter((id) => /^gemini/i.test(id))
+    const rawPool = source === 'v1beta' ? [...models] : models.filter((id) => /^gemini/i.test(id))
+    const pool = rankAgentLiveModels(rawPool, 'gemini')
     if (!pool.length) return []
     const preferred = pool.includes(proto.defaultModel) ? proto.defaultModel : pool[0]
     return [preferred, ...pool.filter((id) => id !== preferred)]
   }
+  const targetPlatform = proto.id === 'claude' ? 'anthropic' : 'openai'
+  const ranked = rankAgentLiveModels(models, targetPlatform)
   const matcher = proto.id === 'claude' ? /^claude/i : null
-  const pool = matcher ? models.filter((id) => matcher.test(id)) : models
-  const candidates = pool.length > 0 ? pool : models
+  const pool = matcher ? ranked.filter((id) => matcher.test(id)) : ranked
+  const candidates = pool.length > 0 ? pool : ranked
   const preferred = candidates.includes(proto.defaultModel) ? proto.defaultModel : candidates[0]
   if (!preferred) return []
   const rest = candidates.filter((id) => id !== preferred)
@@ -2893,12 +2914,13 @@ const effectiveModel = computed(() => customModel.value.trim() || activeAgent.va
 const displayedModelPresets = computed(() => {
   if (!activeAgent.value) return []
   if (liveModels.value.length > 0) {
+    const ranked = rankAgentLiveModels(liveModels.value, activeAgent.value.platform)
     const preferred = pickCcSwitchModel(
       activeAgent.value.defaultModel,
-      liveModels.value,
+      ranked,
       activeAgent.value.ccSwitch.appIds[0],
     )
-    const rest = liveModels.value.filter((id) => id !== preferred)
+    const rest = ranked.filter((id) => id !== preferred)
     return [preferred, ...rest].slice(0, 4)
   }
   const plazaModels = extractPlazaModelsForAgent(plazaGroups.value, activeAgent.value)
@@ -3089,6 +3111,10 @@ function onModelsLoaded(models: string[], source: 'v1' | 'v1beta' = 'v1') {
   liveModels.value = models
   liveModelsSource.value = models.length ? source : null
   if (!models.length) {
+    if (autoFilledDesktopModel.value && customModel.value === autoFilledDesktopModel.value) {
+      customModel.value = ''
+    }
+    autoFilledDesktopModel.value = ''
     if (autoFilledMobileModel.value && customModel.value === autoFilledMobileModel.value) {
       customModel.value = ''
     }
@@ -3096,13 +3122,18 @@ function onModelsLoaded(models: string[], source: 'v1' | 'v1beta' = 'v1') {
     return
   }
   if (activeAgent.value) {
-    if (customModel.value.trim()) return
+    const current = customModel.value.trim()
+    if (current && current !== autoFilledDesktopModel.value) return
+    const ranked = rankAgentLiveModels(models, activeAgent.value.platform)
     const matched = pickCcSwitchModel(
       activeAgent.value.defaultModel,
-      models,
+      ranked,
       activeAgent.value.ccSwitch.appIds[0],
     )
-    if (matched) customModel.value = matched
+    if (matched) {
+      customModel.value = matched
+      autoFilledDesktopModel.value = matched
+    }
     return
   }
   if (activeMobileProtocol.value) {
@@ -3315,18 +3346,23 @@ watch(
   () => activeAgent.value?.id,
   () => {
     customModel.value = ''
+    autoFilledDesktopModel.value = ''
     cancelBrowserConnectivityTest()
     ccsImportFeedback.value = ''
     magpieFallback.value = null
     clearMagpieFallbackWatch()
     setupMode.value = 'manual'
     if (liveModels.value.length > 0 && activeAgent.value) {
+      const ranked = rankAgentLiveModels(liveModels.value, activeAgent.value.platform)
       const matched = pickCcSwitchModel(
         activeAgent.value.defaultModel,
-        liveModels.value,
+        ranked,
         activeAgent.value.ccSwitch.appIds[0],
       )
-      if (matched) customModel.value = matched
+      if (matched) {
+        customModel.value = matched
+        autoFilledDesktopModel.value = matched
+      }
     }
   },
   { immediate: true },

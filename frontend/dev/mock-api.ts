@@ -1227,11 +1227,13 @@ export function createMockApi(now = new Date()) {
     const timezone = timezoneOf(query)
     const start = query.get('start_date'), end = query.get('end_date')
     for (const date of [start, end]) {
-      if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)))) {
+      if (date && (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date) || !Number.isFinite(Date.parse(date)))) {
         throw new PreviewError(400, '无效的日期')
       }
     }
-    if (start && end && start > end) throw new PreviewError(400, '开始日期不能晚于结束日期')
+    const startBound = start ? (start.includes('T') ? start : `${start}T00:00:00`) : null
+    const endBound = end ? (end.includes('T') ? end : `${end}T23:59:59`) : null
+    if (startBound && endBound && startBound > endBound) throw new PreviewError(400, '开始日期不能晚于结束日期')
     const teamIdRaw = query.get('team_id')
     let sourceUsage = data.usage
     if (teamIdRaw !== null && teamIdRaw !== '') {
@@ -1249,9 +1251,9 @@ export function createMockApi(now = new Date()) {
       if (!matchesUsageRequestId(row, query.get('request_id'), false)) return false
       const model = query.get('model')?.toLowerCase()
       if (model && !row.model.toLowerCase().includes(model)) return false
-      if (start || end) {
-        const date = dateLabel(row.created_at, timezone)
-        if ((start && date < start) || (end && date > end)) return false
+      if (startBound || endBound) {
+        const date = dateLabel(row.created_at, timezone, false, true)
+        if ((startBound && date < startBound) || (endBound && date > endBound)) return false
       }
       return true
     })
@@ -2491,6 +2493,7 @@ export function createMockApi(now = new Date()) {
         if (['/api/v1/auth/me', '/api/v1/user/profile'].includes(path)) {
           return {
             ...data.user,
+            email_password_reset_eligible: data.user.role !== 'admin',
             run_mode: 'standard',
             is_subsite_user: Boolean(data.user.subsite_id && data.user.subsite_id > 0),
           }
@@ -3605,6 +3608,25 @@ export function createMockApi(now = new Date()) {
             min_amount: demoCryptoConfig.credit_min_amount, max_amount: demoCryptoConfig.credit_max_amount,
             rate_source: demoCryptoConfig.credit_rate_mode ?? 'okx_c2c', rate_updated_at: rateUpdatedAt, bonus_percent: demoCryptoConfig.credit_bonus_percent ?? 0
           } }
+        }
+        if (path === '/api/v1/crypto/credit-rate') {
+          const mode = demoCryptoConfig.credit_rate_mode ?? 'okx_c2c'
+          const baseRate = mode === 'okx_c2c' ? 6.617 : demoCryptoConfig.credit_multiplier
+          const bonusPercent = demoCryptoConfig.credit_bonus_percent ?? 0
+          const effectiveRate = Number((baseRate * (1 + bonusPercent / 100)).toFixed(5))
+          const observedAt = new Date(Math.max(now.getTime(), Date.now()) - 2 * 60_000).toISOString()
+          return {
+            data: {
+              enabled: true,
+              mode,
+              source: mode,
+              base_rate: baseRate,
+              effective_rate: effectiveRate,
+              bonus_percent: bonusPercent,
+              observed_at: observedAt,
+              custom_rate: demoCryptoConfig.credit_multiplier,
+            },
+          }
         }
         if (path === '/api/v1/crypto/shared-orders/active') {
           expireDemoSharedOrders()
@@ -5400,6 +5422,21 @@ export function createMockApi(now = new Date()) {
         return data.user
       }
       if (method === 'PUT' && path === '/api/v1/user/password') return { message: '本地演示密码未写入任何账户' }
+      if (method === 'POST' && path === '/api/v1/user/password/email-code') {
+        return { email_masked: 'd***o@kedaya.demo', expires_in_minutes: 15, cooldown_seconds: 60 }
+      }
+      if (method === 'PUT' && path === '/api/v1/user/password/email') {
+        return { message: '本地演示密码未写入任何账户' }
+      }
+      const adminResetLinkMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/send-password-reset$/)
+      if (method === 'POST' && adminResetLinkMatch) {
+        const targetId = Number(adminResetLinkMatch[1])
+        const target = data.adminUsers.find((u) => u.id === targetId)
+        const email = target?.email || 'user@demo.test'
+        const atIdx = email.indexOf('@')
+        const masked = atIdx > 1 ? `${email[0]}***${email[atIdx - 1]}${email.slice(atIdx)}` : email
+        return { user_id: targetId, email_masked: masked, expires_in_minutes: 30 }
+      }
       if (method === 'PUT' && path === '/api/v1/user/bark') {
         if (typeof body.enabled !== 'boolean') throw new PreviewError(422, '无效的 Bark 推送开关')
         if ('device_key' in body) {

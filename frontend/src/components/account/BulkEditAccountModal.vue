@@ -7,8 +7,11 @@
     @close="handleClose"
   >
     <form id="bulk-edit-account-form" class="space-y-5" @submit.prevent="() => handleSubmit()">
-      <!-- Mixed platform warning -->
-      <UAlert v-if="isMixedPlatform" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.bulkEdit.mixedPlatformWarning', { platforms: targetSelectedPlatforms.join(', ') })" />
+      <!-- Mixed platform note -->
+      <p v-if="isMixedPlatform" class="flex items-start gap-1.5 text-xs text-muted">
+        <UIcon name="i-kubai-triangle-alert" class="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+        <span>{{ t('admin.accounts.bulkEdit.mixedPlatformWarning', { platforms: targetSelectedPlatforms.join(', ') }) }}</span>
+      </p>
 
       <SettingPanel summary-count-key="common.settingsSummary.willChange" summary-empty-key="common.settingsSummary.noneSelected">
       <SettingGroup :title="t('admin.accounts.formSections.network')">
@@ -61,6 +64,7 @@
       <!-- Model restriction -->
       <SettingRow
         :label="t('admin.accounts.modelRestriction')"
+        :hint="modelRestrictionMode === 'whitelist' ? t('admin.accounts.selectAllowedModels') : t('admin.accounts.mapRequestModels')"
         :summary="modelRestrictionMode === 'whitelist' ? t('admin.accounts.selectedModels', { count: allowedModels.length }) : t('admin.accounts.modelMapping')"
         :on="enableModelRestriction"
         test-id="bulk-edit-row-model-restriction"
@@ -76,7 +80,9 @@
           role="group"
           aria-labelledby="bulk-edit-model-restriction-label"
         >
-          <UAlert v-if="isOpenAIModelRestrictionDisabled" color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.openai.modelRestrictionDisabledByPassthrough')" />
+          <p v-if="isOpenAIModelRestrictionDisabled" class="text-xs text-muted">
+            {{ t('admin.accounts.openai.modelRestrictionDisabledByPassthrough') }}
+          </p>
 
           <template v-else>
             <!-- Mode Toggle -->
@@ -105,8 +111,6 @@
 
             <!-- Whitelist Mode -->
             <div v-if="modelRestrictionMode === 'whitelist'">
-              <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.selectAllowedModels')" class="mb-3" />
-
               <ModelWhitelistSelector
                 v-model="allowedModels"
                 :platforms="targetSelectedPlatforms"
@@ -122,8 +126,6 @@
 
             <!-- Mapping Mode -->
             <div v-else>
-              <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.mapRequestModels')" class="mb-3" />
-
               <!-- Model Mapping List -->
               <div v-if="modelMappings.length > 0" class="mb-3 space-y-2">
                 <div
@@ -182,6 +184,7 @@
       <!-- Upstream model auto-sync -->
       <SettingRow
         :label="t('admin.accounts.bulkEdit.autoSyncTitle')"
+        :hint="t('admin.accounts.bulkEdit.autoSyncHint')"
         :summary="modelAutoSyncEnabled ? autoSyncIntervalOptions.find((o) => o.value === modelAutoSyncInterval)?.label : undefined"
         :on="enableModelAutoSync"
         test-id="bulk-edit-row-auto-sync"
@@ -197,7 +200,6 @@
           role="group"
           aria-labelledby="bulk-edit-auto-sync-label"
         >
-          <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.bulkEdit.autoSyncHint')" class="mb-3" />
           <p v-if="targetMode === 'filtered'" class="mb-3 text-xs text-muted">{{ t('admin.accounts.bulkEdit.autoSyncSelectOnly') }}</p>
 
           <div class="mb-3 flex items-center justify-between gap-3 rounded-lg border border-default px-3 py-2">
@@ -423,7 +425,7 @@
       <SettingRow
         v-if="allHeaderOverrideCapable"
         :label="t('admin.accounts.headerOverride.title')"
-        :hint="t('admin.accounts.headerOverride.hint')"
+        :hint="[t('admin.accounts.headerOverride.hint'), t('admin.accounts.headerOverride.info')]"
         :on="enableHeaderOverride"
         test-id="bulk-edit-row-header-override"
       >
@@ -437,8 +439,6 @@
         <template #fields>
         <div v-if="enableHeaderOverride" id="bulk-edit-header-override-body" class="space-y-3">
           <div v-if="headerOverrideEnabled" class="space-y-3">
-            <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :description="t('admin.accounts.headerOverride.info')" />
-
             <p class="text-xs text-warning">
               {{ t('admin.accounts.headerOverride.bulkReplaceHint') }}
             </p>
@@ -773,7 +773,7 @@
           />
           <p
             v-if="enableOpenAIEndpointCapabilities && !openAITextGenerationCapabilityEnabled"
-            class="mt-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning"
+            class="mt-1.5 text-xs text-muted"
             data-testid="bulk-edit-openai-responses-mode-not-applicable"
           >
             {{ t('admin.accounts.openai.responsesModeTextDisabledHint') }}
@@ -931,7 +931,7 @@
         </template>
         <template #fields>
         <p
-          class="rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning"
+          class="text-xs text-muted"
           data-testid="bulk-edit-openai-long-context-shadow-hint"
         >
           {{ t('admin.accounts.bulkEdit.longContextShadowHint') }}
@@ -1013,7 +1013,7 @@
       <!-- Custom error codes -->
       <SettingRow
         :label="t('admin.accounts.customErrorCodes')"
-        :hint="t('admin.accounts.customErrorCodesHint')"
+        :hint="[t('admin.accounts.customErrorCodesHint'), t('admin.accounts.customErrorCodesWarning')]"
         :summary="selectedErrorCodes.length ? [...selectedErrorCodes].sort((a, b) => a - b).join(', ') : undefined"
         :on="enableCustomErrorCodes"
         test-id="bulk-edit-row-custom-error-codes"
@@ -1024,8 +1024,6 @@
         <template #title><span id="bulk-edit-custom-error-codes-label" class="setting-row__label-text">{{ t('admin.accounts.customErrorCodes') }}</span></template>
         <template #fields>
         <div v-if="enableCustomErrorCodes" id="bulk-edit-custom-error-codes-body" class="space-y-3">
-          <UAlert color="warning" variant="subtle" icon="i-kubai-triangle-alert" :description="t('admin.accounts.customErrorCodesWarning')" />
-
           <!-- Error Code Buttons -->
           <div class="flex flex-wrap gap-2">
             <UButton

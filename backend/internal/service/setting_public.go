@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/Wei-Shaw/sub2api/internal/cryptopay"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service/captcha"
 	"github.com/Wei-Shaw/sub2api/internal/service/invoice"
@@ -265,6 +267,12 @@ func buildLoginAgreementRevisionNormalized(trimmedUpdatedAt string, normalized [
 // cryptoConfigEnabled reads the enabled flag out of the crypto channel's
 // stored JSON config. Anything unreadable counts as disabled: the channel is
 // opt-in, and a corrupt row must not expose the deposit page.
+//
+// The process-level CRYPTO_SHARED_ADDRESS_DISABLED switch overrides the stored
+// shared_address.enabled flag here too. The raw row still carries the operator's
+// original intent (the loader keeps the block so drainable orders stay
+// discoverable), so reading it verbatim would advertise a shared-only deposit
+// page that DepositInfo and CreateSharedOrder both refuse.
 func cryptoConfigEnabled(raw string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -279,7 +287,13 @@ func cryptoConfigEnabled(raw string) bool {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return false
 	}
-	return cfg.Enabled || (cfg.SharedAddress != nil && cfg.SharedAddress.Enabled)
+	if cfg.Enabled {
+		return true
+	}
+	if cfg.SharedAddress == nil || !cfg.SharedAddress.Enabled {
+		return false
+	}
+	return !cryptopay.SharedAddressEnvDisabled()
 }
 
 // GetFrontendURL 获取前端基础URL（数据库优先，fallback 到配置文件）
@@ -1274,9 +1288,21 @@ func safeRawJSONArray(raw string) json.RawMessage {
 	return json.RawMessage("[]")
 }
 
+// CSPAllowedFrameOriginsEnv is an optional comma-separated env allowlist
+// constraining which DB-configured origins may enter CSP frame-src.
+// Set to "none" to forbid all DB-driven frame-src origins.
+const CSPAllowedFrameOriginsEnv = "CSP_ALLOWED_FRAME_ORIGINS"
+
 // GetFrameSrcOrigins returns deduplicated http(s) origins from home_content URL,
 // purchase_subscription_url, and all custom_menu_items URLs. Used by the router layer for CSP frame-src injection.
+// When CSP_ALLOWED_FRAME_ORIGINS is configured, only origins matching that env allowlist are returned
+// (and "none" / invalid-only lists return no DB origins).
 func (s *SettingService) GetFrameSrcOrigins(ctx context.Context) ([]string, error) {
+	allowedOrigins, allowlistConfigured := parseAllowedFrameSrcOrigins(os.Getenv(CSPAllowedFrameOriginsEnv))
+	if allowlistConfigured && len(allowedOrigins) == 0 {
+		return nil, nil
+	}
+
 	settings, err := s.GetPublicSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -1287,6 +1313,15 @@ func (s *SettingService) GetFrameSrcOrigins(ctx context.Context) ([]string, erro
 
 	addOrigin := func(rawURL string) {
 		if origin := extractOriginFromURL(rawURL); origin != "" {
+			if allowlistConfigured {
+				canonical := canonicalizeFrameSrcOrigin(origin)
+				if canonical == "" {
+					return
+				}
+				if _, ok := allowedOrigins[canonical]; !ok {
+					return
+				}
+			}
 			if _, ok := seen[origin]; !ok {
 				seen[origin] = struct{}{}
 				origins = append(origins, origin)
@@ -1308,6 +1343,65 @@ func (s *SettingService) GetFrameSrcOrigins(ctx context.Context) ([]string, erro
 	}
 
 	return origins, nil
+}
+
+// parseAllowedFrameSrcOrigins parses CSP_ALLOWED_FRAME_ORIGINS.
+// Empty/unset returns (nil, false) for backward compatibility.
+// Any non-empty value enters strict allowlist mode (configured=true): "none"
+// (or "'none'") or entries with no valid http(s) origins fail closed with an empty set.
+func parseAllowedFrameSrcOrigins(raw string) (map[string]struct{}, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, false
+	}
+	allowed := make(map[string]struct{})
+	for _, token := range strings.Split(trimmed, ",") {
+		entry := strings.TrimSpace(token)
+		if entry == "" {
+			continue
+		}
+		lower := strings.ToLower(entry)
+		if lower == "none" || lower == "'none'" {
+			return map[string]struct{}{}, true
+		}
+		if canonical := canonicalizeFrameSrcOrigin(entry); canonical != "" {
+			allowed[canonical] = struct{}{}
+		}
+	}
+	return allowed, true
+}
+
+// canonicalizeFrameSrcOrigin validates and normalizes an http(s) origin for
+// CSP frame-src allowlist matching. Wildcards, userinfo, and CSP separators
+// are rejected so no crafted entry can widen CSP directives.
+func canonicalizeFrameSrcOrigin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n;,*") {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		return scheme + "://" + host + ":" + port
+	}
+	return scheme + "://" + host
 }
 
 // extractOriginFromURL returns the scheme+host origin from rawURL.

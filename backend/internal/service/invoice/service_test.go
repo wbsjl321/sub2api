@@ -444,6 +444,23 @@ func (m *memInvoiceRepo) RevertSubmittingToPendingReview(_ context.Context, id i
 	return &cp, nil
 }
 
+func (m *memInvoiceRepo) RevertUnknownToPendingReview(_ context.Context, id int64, expectedUpdatedAt time.Time, lastError string) (*InvoiceRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.requests[id]
+	if r.Status != InvoiceStatusUnknown || strings.TrimSpace(r.UpstreamInvoiceID) != "" || !r.UpdatedAt.Equal(expectedUpdatedAt) {
+		return nil, nil
+	}
+	r.Status = InvoiceStatusPendingReview
+	if r.ReviewedBy == nil {
+		r.ReviewedAt = nil
+	}
+	r.LastError = lastError
+	r.UpdatedAt = time.Now()
+	cp := *r
+	return &cp, nil
+}
+
 func (m *memInvoiceRepo) MarkSubmittingUnknown(_ context.Context, id int64, expectedUpdatedAt *time.Time, lastError string) (*InvoiceRequest, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2860,7 +2877,7 @@ func TestInvoiceAutoApproveGuardrailsAndUpstreamOutcomes(t *testing.T) {
 	addOrder(2, 50)  // mixed with redeem -> manual
 	addOrder(3, 250) // over 200 cap -> manual
 	addOrder(4, 100) // custom item -> manual
-	addOrder(5, 100) // special VAT -> manual
+	addOrder(5, 100) // special VAT with valid tax ID -> auto-approve
 	addOrder(6, 100) // upstream 500 -> UNKNOWN, HTTP 200
 	addOrder(7, 100) // upstream 409 quota -> PENDING_REVIEW, HTTP 200
 	addOrder(8, 195) // include_fee=true gross-up 195/0.96=203.13 > 200 cap -> manual
@@ -2988,7 +3005,7 @@ func TestInvoiceAutoApproveGuardrailsAndUpstreamOutcomes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, InvoiceStatusPendingReview, reqCustomItem.Status)
 
-	// 5. Major-3 guardrail: special VAT invoice falls back to PENDING_REVIEW.
+	// 5. Special VAT invoice with valid tax ID, default item, and real online CNY orders -> auto-approved.
 	reqSpecial, _, err := svc.SubmitInvoiceRequest(ctx, 7, SubmitInvoiceRequestInput{
 		PaymentOrderIDs: []int64{5},
 		BuyerName:       "专票测试企业",
@@ -2998,13 +3015,37 @@ func TestInvoiceAutoApproveGuardrailsAndUpstreamOutcomes(t *testing.T) {
 		TaxRate:         "1%",
 	})
 	require.NoError(t, err)
-	require.Equal(t, InvoiceStatusPendingReview, reqSpecial.Status)
+	require.Equal(t, InvoiceStatusQueued, reqSpecial.Status)
+	require.Nil(t, reqSpecial.ReviewedBy, "auto-approved special VAT invoice must keep reviewed_by=NULL")
+	require.NotNil(t, reqSpecial.ReviewedAt)
+	require.Equal(t, "up_auto_2", reqSpecial.UpstreamInvoiceID)
 
-	// None of the guarded requests (2..5) called upstream.
+	// Guarded requests (2..4) did not call upstream; only normal #1 and special #5 did.
 	mu.Lock()
-	require.Equal(t, 1, createCalls)
+	require.Equal(t, 2, createCalls)
 	upstreamMode = "error_500"
 	mu.Unlock()
+
+	// Defense-in-depth helper guardrails: special VAT without tax ID and unknown categories never auto-approve.
+	guardCfg := &invoiceResolvedConfig{
+		InvoiceConfig: InvoiceConfig{
+			Enabled:            true,
+			AutoApproveEnabled: true,
+			DefaultItem:        "技术服务费",
+		},
+	}
+	baseReq := &InvoiceRequest{
+		Status:   InvoiceStatusPendingReview,
+		Orders:   []InvoiceRequestOrder{{PaymentOrderID: 1}},
+		Category: upstreaminvoice.CategorySpecial,
+	}
+	require.False(t, isInvoiceAutoApproveEligible(guardCfg, baseReq, "技术服务费"), "special VAT without tax ID must not auto-approve")
+	baseReq.BuyerTaxID = "INVALID!"
+	require.False(t, isInvoiceAutoApproveEligible(guardCfg, baseReq, "技术服务费"), "special VAT with invalid tax ID must not auto-approve")
+	baseReq.BuyerTaxID = "91310000MA00000002"
+	require.True(t, isInvoiceAutoApproveEligible(guardCfg, baseReq, "技术服务费"), "special VAT with valid tax ID should auto-approve")
+	baseReq.Category = "paper_special"
+	require.False(t, isInvoiceAutoApproveEligible(guardCfg, baseReq, "技术服务费"), "unknown category must not auto-approve")
 
 	// 6. Upstream 5xx / timeout during auto-approve -> persists UNKNOWN and returns err==nil (HTTP 200).
 	reqUnknown, _, err := svc.SubmitInvoiceRequest(ctx, 7, SubmitInvoiceRequestInput{
@@ -3167,4 +3208,112 @@ func TestPreviewInvoiceBlocksUnresolvedRefundAuditOrder(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "ORDER_REFUND_PENDING")
+}
+
+func TestApproveSellerCapacityRevertsAndSyncUnknown404Recovers(t *testing.T) {
+	ctx := context.Background()
+	var syncCalls, getCalls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/invoices":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"seller_capacity","message":"支持该票种和税率的同类出票公司均无足够可用额度，请稍后重试"},"request_id":"req_cap"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sync"):
+			syncCalls++
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"记录不存在"},"request_id":"req_sync404"}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/invoices/"):
+			getCalls++
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"记录不存在"},"request_id":"req_get404"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	encKey := payment.EncryptionKey([]byte("0123456789abcdef0123456789abcdef"))
+	encAPIKey, err := payment.EncryptProviderConfig("test-key", encKey)
+	require.NoError(t, err)
+	settingRepo := newMemInvoiceSettingRepo()
+	settingRepo.vals[SettingKeyInvoiceEnabled] = "true"
+	settingRepo.vals[SettingKeyInvoiceAPIBaseURL] = upstream.URL
+	settingRepo.vals[SettingKeyInvoiceAPIKey] = encAPIKey
+
+	repo := newMemInvoiceRepo()
+	now := time.Now().Add(-2 * time.Minute)
+	repo.requests[111] = &InvoiceRequest{
+		ID:               111,
+		InvoiceNo:        "INV-CAP-111",
+		UserID:           22,
+		Status:           InvoiceStatusPendingReview,
+		InvoiceAmountCNY: 1200,
+		BuyerName:        "Test Co",
+		Category:         upstreaminvoice.CategoryNormal,
+		Seller:           upstreaminvoice.SellerDefault,
+		TaxRate:          "EXEMPT",
+		ItemName:         "技术服务费",
+		UpdatedAt:        now,
+	}
+	repo.requests[112] = &InvoiceRequest{
+		ID:               112,
+		InvoiceNo:        "INV-UNK-112",
+		UserID:           22,
+		Status:           InvoiceStatusUnknown,
+		InvoiceAmountCNY: 500,
+		LastError:        "invoice upstream error (http=409 code=seller_capacity): 无足够可用额度",
+		UpdatedAt:        now,
+	}
+	repo.requests[113] = &InvoiceRequest{
+		ID:                113,
+		InvoiceNo:         "INV-UNK-WITH-ID-113",
+		UserID:            22,
+		Status:            InvoiceStatusUnknown,
+		UpstreamInvoiceID: "up_existing_113",
+		InvoiceAmountCNY:  3000,
+		UpdatedAt:         now,
+	}
+	repo.requests[114] = &InvoiceRequest{
+		ID:               114,
+		InvoiceNo:        "INV-UNK-RECENT-114",
+		UserID:           22,
+		Status:           InvoiceStatusUnknown,
+		InvoiceAmountCNY: 800,
+		LastError:        "invoice upstream request failed: context deadline exceeded",
+		UpdatedAt:        time.Now(),
+	}
+
+	svc := newTestInvoiceService(repo, settingRepo, nil, nil, encKey)
+	setInvoiceClientForTest(svc, upstreaminvoice.NewClientForTest())
+
+	// 1. Approve hitting 409 seller_capacity reverts immediately to PENDING_REVIEW with upstream message.
+	_, err = svc.ApproveInvoiceRequest(ctx, 1, 111)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "INVOICE_UPSTREAM_REJECTED")
+	require.Contains(t, err.Error(), "无足够可用额度")
+	require.Equal(t, InvoiceStatusPendingReview, repo.requests[111].Status)
+
+	// 2. Sync on UNKNOWN with empty UpstreamInvoiceID recovers to PENDING_REVIEW after double-404.
+	recovered, err := svc.SyncAdminInvoice(ctx, 112)
+	require.NoError(t, err)
+	require.Equal(t, InvoiceStatusPendingReview, recovered.Status)
+	require.Contains(t, recovered.LastError, "seller_capacity")
+	require.Equal(t, 1, syncCalls)
+	require.Equal(t, 1, getCalls)
+
+	// 3. Sync on UNKNOWN that ALREADY has an UpstreamInvoiceID never reverts on 404.
+	_, err = svc.SyncAdminInvoice(ctx, 113)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "INVOICE_SYNC_FAILED")
+	require.Equal(t, InvoiceStatusUnknown, repo.requests[113].Status)
+
+	// 4. A freshly UNKNOWN request stays UNKNOWN: the create call may still be in flight upstream,
+	// so an immediate 404 must not unlock a retry/refund or credential rotation.
+	_, err = svc.SyncAdminInvoice(ctx, 114)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "INVOICE_SYNC_FAILED")
+	require.Equal(t, InvoiceStatusUnknown, repo.requests[114].Status)
+	require.Equal(t, 3, syncCalls)
+	require.Equal(t, 1, getCalls)
 }

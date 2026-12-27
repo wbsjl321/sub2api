@@ -3,53 +3,37 @@
     :show="show"
     width="wide"
     :title="modalTitle"
+    :help="t('admin.accounts.groupAutoPriority.description')"
+    help-width-class="w-72"
     @close="handleClose"
   >
-    <div class="space-y-4" data-testid="group-auto-priority-modal">
-      <UAlert
-        color="info"
-        variant="subtle"
-        icon="i-kubai-list-ordered"
-        :description="t('admin.accounts.groupAutoPriority.description')"
-      />
-
+    <div class="space-y-3" data-testid="group-auto-priority-modal">
       <div
         v-if="updateAutoSyncFn"
-        class="space-y-2.5 rounded-xl border border-default bg-elevated/40 px-3.5 py-3"
+        class="rounded-xl border border-default bg-elevated/40 px-3.5 py-2.5"
         data-testid="auto-priority-auto-sync-card"
       >
-        <div class="flex items-start justify-between gap-4">
-          <div class="min-w-0 flex-1 space-y-1">
-            <p class="text-sm font-medium text-highlighted">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex min-w-0 flex-1 items-center">
+            <span class="text-sm font-medium text-highlighted">
               {{ t('admin.accounts.groupAutoPriority.autoSyncLabel') }}
-            </p>
-            <p class="text-xs leading-relaxed text-muted">
-              {{ t('admin.accounts.groupAutoPriority.autoSyncHint') }}
-            </p>
+            </span>
+            <HelpTooltip
+              trigger="auto"
+              :content="t('admin.accounts.groupAutoPriority.autoSyncHint')"
+              :aria-label="t('admin.accounts.groupAutoPriority.autoSyncLabel')"
+              width-class="w-72"
+            />
           </div>
           <USwitch
             :model-value="autoSyncState"
             :loading="savingAutoSync"
             :disabled="loading || applying || savingAutoSync"
-            class="mt-0.5 shrink-0"
+            class="shrink-0"
             data-testid="auto-priority-auto-sync-switch"
             @update:model-value="(val: boolean) => handleToggleAutoSync(val)"
           />
         </div>
-        <p
-          v-if="autoSyncState || sharedAccountCount > 0"
-          class="flex items-start gap-1.5 text-xs leading-relaxed text-warning"
-          data-testid="auto-priority-auto-sync-shared-note"
-        >
-          <UIcon name="i-kubai-triangle-alert" class="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {{
-              sharedAccountCount > 0
-                ? t('admin.accounts.groupAutoPriority.autoSyncSharedWarning', { count: sharedAccountCount })
-                : t('admin.accounts.groupAutoPriority.autoSyncSharedGenericWarning')
-            }}
-          </span>
-        </p>
       </div>
 
       <div v-if="loading" class="flex items-center justify-center gap-2 py-10 text-sm text-muted">
@@ -76,18 +60,32 @@
 
         <template v-else>
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-default bg-elevated/40 px-3.5 py-2.5 text-xs">
-            <span class="font-medium text-highlighted tabular-nums" data-testid="auto-priority-summary">
-              {{
-                plan.changed_count > 0
-                  ? t('admin.accounts.groupAutoPriority.summaryWillChange', {
-                      total: plan.total_accounts,
-                      changed: plan.changed_count,
-                    })
-                  : t('admin.accounts.groupAutoPriority.summaryUpToDate', {
-                      total: plan.total_accounts,
-                    })
-              }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-medium text-highlighted tabular-nums" data-testid="auto-priority-summary">
+                {{
+                  plan.changed_count > 0
+                    ? t('admin.accounts.groupAutoPriority.summaryWillChange', {
+                        total: plan.total_accounts,
+                        changed: plan.changed_count,
+                      })
+                    : t('admin.accounts.groupAutoPriority.summaryUpToDate', {
+                        total: plan.total_accounts,
+                      })
+                }}
+              </span>
+              <span
+                v-if="sharedAccountCount > 0"
+                class="inline-flex items-center"
+                data-testid="auto-priority-shared-warning"
+              >
+                <HelpTooltip
+                  trigger="auto"
+                  width-class="w-72"
+                  :content="t('admin.accounts.groupAutoPriority.sharedGroupWarning', { count: sharedAccountCount })"
+                  :aria-label="t('admin.accounts.groupAutoPriority.sharedGroupWarning', { count: sharedAccountCount })"
+                />
+              </span>
+            </div>
             <UBadge
               :color="plan.changed_count > 0 ? 'primary' : 'success'"
               variant="subtle"
@@ -100,15 +98,6 @@
               }}
             </UBadge>
           </div>
-
-          <UAlert
-            v-if="sharedAccountCount > 0"
-            color="warning"
-            variant="subtle"
-            icon="i-kubai-triangle-alert"
-            data-testid="auto-priority-shared-warning"
-            :description="t('admin.accounts.groupAutoPriority.sharedGroupWarning', { count: sharedAccountCount })"
-          />
 
           <div class="max-h-80 overflow-x-auto overflow-y-auto rounded-xl border border-default">
             <table class="min-w-full divide-y divide-default text-xs">
@@ -202,6 +191,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import type { GroupAutoPriorityResult } from '@/api/admin/groups'
 import { useAppStore } from '@/stores'
 import { formatMultiplier } from '@/utils/formatters'

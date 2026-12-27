@@ -3,7 +3,19 @@
     <div class="signal-account-page mx-auto max-w-3xl space-y-4 sm:space-y-6">
       <UserPageHeader flush :title="t('redeem.title')">
         <template v-if="hasRouter" #actions>
-          <UButton to="/billing" color="neutral" variant="outline" icon="i-kubai-receipt">{{ t('billing.rechargeChannels.viewBilling') }}</UButton>
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton
+              v-if="showTeamBillingNote"
+              :to="teamBillingTarget"
+              color="neutral"
+              variant="ghost"
+              icon="i-kubai-users-round"
+              data-test="redeem-team-billing-hint"
+            >
+              {{ t('teams.adapters.goToTeamBilling') }}
+            </UButton>
+            <UButton to="/billing" color="neutral" variant="outline" icon="i-kubai-receipt">{{ t('billing.rechargeChannels.viewBilling') }}</UButton>
+          </div>
         </template>
       </UserPageHeader>
 
@@ -30,7 +42,18 @@
           </p>
         </div>
         <div v-if="showSubsiteBonusCard" class="min-w-0 px-3 py-3 sm:px-6 sm:py-4" data-testid="redeem-subsite-bonus-balance">
-          <p class="truncate text-xs text-muted sm:text-sm">{{ t('redeem.bonusBalance') }}</p>
+          <div class="flex items-center gap-1">
+            <p class="truncate text-xs text-muted sm:text-sm">{{ t('redeem.bonusBalance') }}</p>
+            <span data-testid="redeem-subsite-bonus-banner" class="inline-flex shrink-0">
+              <HelpTooltip
+                trigger="auto"
+                side="bottom"
+                width-class="w-72"
+                :content="t('redeem.bonusIsolationBanner')"
+                :aria-label="t('redeem.bonusBalance')"
+              />
+            </span>
+          </div>
           <p class="mt-0.5 break-words text-base font-semibold tabular-nums text-emerald-600 sm:mt-1 sm:text-2xl dark:text-emerald-400">
             ${{ Number(user?.bonus_balance ?? user?.subsite_bonus_balance ?? 0).toFixed(2) }}
           </p>
@@ -41,27 +64,6 @@
             {{ user?.concurrency || 0 }} <span class="text-[11px] font-normal text-muted sm:text-xs">{{ t('redeem.requests') }}</span>
           </p>
         </div>
-      </div>
-      <UAlert
-        v-if="showSubsiteBonusCard"
-        color="info"
-        variant="subtle"
-        icon="i-kubai-gift"
-        :description="t('redeem.bonusIsolationBanner')"
-        data-testid="redeem-subsite-bonus-banner"
-      />
-      <div
-        v-if="showTeamBillingNote"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-default bg-elevated/40 px-3.5 py-2 text-xs text-muted"
-        data-test="redeem-team-billing-hint"
-      >
-        <span class="inline-flex items-center gap-2">
-          <UIcon name="i-kubai-users-round" class="size-4 shrink-0 text-primary" aria-hidden="true" />
-          {{ t('teams.adapters.fundTeamHint') }}
-        </span>
-        <UButton :to="teamBillingTarget" size="xs" color="primary" variant="link" trailing-icon="i-kubai-arrow-right">
-          {{ t('teams.adapters.goToTeamBilling') }}
-        </UButton>
       </div>
 
       <!-- 负余额不是系统乱扣：临时入账被链上回滚 + 已消费才会为负，必须说清楚。
@@ -96,9 +98,26 @@
       <section v-if="!keyRotationRequired" class="rounded-lg bg-default p-4 shadow-xs ring ring-default sm:p-6 dark:shadow-none">
         <form @submit.prevent="handleRedeem" class="space-y-4 sm:space-y-5">
           <div>
-            <label for="code" class="mb-1.5 block text-sm font-medium text-default">
-              {{ t('redeem.redeemCodeLabel') }}
-            </label>
+            <div class="mb-1.5 flex items-center">
+              <label for="code" class="block text-sm font-medium text-default">
+                {{ t('redeem.redeemCodeLabel') }}
+              </label>
+              <HelpTooltip trigger="auto" width-class="w-72" :aria-label="t('redeem.aboutCodes')">
+                <span class="mb-1 block font-medium text-highlighted">{{ t('redeem.aboutCodes') }}</span>
+                <ul class="list-outside list-disc space-y-1 pl-4">
+                  <li>{{ t('redeem.codeRule1') }}</li>
+                  <li>{{ t('redeem.codeRule2') }}</li>
+                  <li>
+                    {{ t('redeem.codeRule3') }}
+                    <UBadge v-if="contactInfo" color="neutral" variant="outline" size="xs" class="ml-1">
+                      {{ contactInfo }}
+                    </UBadge>
+                  </li>
+                  <li>{{ t('redeem.codeRule4') }}</li>
+                  <li v-if="showSubsiteBonusCard">{{ t('redeem.codeRuleBonus') }}</li>
+                </ul>
+              </HelpTooltip>
+            </div>
             <UInput
               id="code"
               v-model="redeemCode"
@@ -109,11 +128,7 @@
               class="w-full"
               :placeholder="t('redeem.redeemCodePlaceholder')"
               :disabled="submitting"
-              aria-describedby="redeem-code-hint"
             />
-            <p id="redeem-code-hint" class="mt-1.5 text-xs text-muted">
-              {{ t('redeem.redeemCodeHint') }}
-            </p>
           </div>
 
           <UButton
@@ -148,24 +163,6 @@
           :description="errorMessage"
         />
       </div>
-
-      <!-- Information Card -->
-      <UAlert color="neutral" variant="subtle" icon="i-kubai-info" :title="t('redeem.aboutCodes')">
-        <template #description>
-          <ul class="mt-1 list-outside list-disc space-y-1 pl-4">
-            <li>{{ t('redeem.codeRule1') }}</li>
-            <li>{{ t('redeem.codeRule2') }}</li>
-            <li>
-              {{ t('redeem.codeRule3') }}
-              <UBadge v-if="contactInfo" color="neutral" variant="outline" class="ml-1.5">
-                {{ contactInfo }}
-              </UBadge>
-            </li>
-            <li>{{ t('redeem.codeRule4') }}</li>
-            <li v-if="showSubsiteBonusCard">{{ t('redeem.codeRuleBonus') }}</li>
-          </ul>
-        </template>
-      </UAlert>
 
       <!-- Recent Activity -->
       <section v-if="!keyRotationRequired" class="overflow-hidden rounded-lg bg-default shadow-xs ring ring-default dark:shadow-none">
@@ -330,7 +327,6 @@
     <BaseDialog
       :show="showRedeemResult"
       :title="t('redeem.redeemSuccess')"
-      :description="t('redeem.resultDescription')"
       width="normal"
       close-on-click-outside
       @close="showRedeemResult = false"
@@ -379,7 +375,6 @@
                 {{ t('redeem.newBonusBalance') }}:
                 <span class="font-semibold tabular-nums">${{ redeemSubsiteBonusAfter.toFixed(2) }}</span>
               </p>
-              <p class="text-xs text-muted">{{ t('redeem.bonusIsolationBanner') }}</p>
             </div>
             <p v-else class="font-medium">{{ t('redeem.resultRecorded') }}</p>
           </template>
@@ -441,6 +436,7 @@ import { redeemAPI, authAPI, type RedeemHistoryItem } from '@/api'
 import type { RedeemCode } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import KeyRotationGateNotice from '@/components/user/KeyRotationGateNotice.vue'

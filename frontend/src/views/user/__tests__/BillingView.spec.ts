@@ -253,7 +253,11 @@ describe('BillingView', () => {
       expect(wrapper.find('[data-testid="recharge-apply-order-61001"]').exists()).toBe(false)
       expect(wrapper.text()).not.toContain('invoice.orderEligible')
       expect(wrapper.text()).not.toContain('invoice.ordersSelectionHint')
-      expect(wrapper.text()).toContain('billing.ledger.subtitle')
+      expect(
+        wrapper
+          .findAllComponents({ name: 'HelpTooltip' })
+          .some(c => c.props('content') === 'billing.ledger.subtitle')
+      ).toBe(true)
       expect(apiGetMock).not.toHaveBeenCalledWith('/payment/invoices', expect.anything())
     })
 
@@ -265,7 +269,11 @@ describe('BillingView', () => {
       expect(wrapper.find('[data-testid="recharge-select-order-61001"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="recharge-apply-order-61001"]').exists()).toBe(true)
       expect(wrapper.text()).toContain('invoice.orderEligible')
-      expect(wrapper.text()).toContain('invoice.ordersSelectionHint')
+      expect(
+        wrapper
+          .findAllComponents({ name: 'HelpTooltip' })
+          .some(c => c.props('content') === 'invoice.ordersSelectionHint')
+      ).toBe(true)
       expect(apiGetMock).toHaveBeenCalledWith('/payment/invoices', { params: { page: 1, page_size: 10 } })
     })
   })
@@ -1106,7 +1114,7 @@ describe('BillingView', () => {
       await refundBtn!.trigger('click')
       await flushPromises()
 
-      expect(wrapper.find('[data-testid="user-refund-freeze-notice"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="user-refund-freeze-notice"]').exists()).toBe(false)
       expect(wrapper.get('[data-testid="user-refund-available-balance"]').text()).toContain('$40.00')
       expect(wrapper.find('[data-testid="user-refund-insufficient-balance-alert"]').exists()).toBe(true)
 
@@ -1137,7 +1145,7 @@ describe('BillingView', () => {
       await refundBtn!.trigger('click')
       await flushPromises()
 
-      expect(wrapper.find('[data-testid="user-refund-freeze-notice"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="user-refund-freeze-notice"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="user-refund-insufficient-balance-alert"]').exists()).toBe(false)
 
       const textarea = wrapper.get('[data-testid="user-refund-request-dialog"] textarea')

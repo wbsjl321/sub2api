@@ -11,13 +11,6 @@
             :description="t('admin.settings.adminApiKey.description')"
           >
             <SettingPanel hide-summary>
-              <!-- Security Warning -->
-              <UAlert
-                color="warning"
-                variant="subtle"
-                icon="i-kubai-triangle-alert"
-                :description="t('admin.settings.adminApiKey.securityWarning')"
-              />
               <!-- Loading State -->
               <div v-if="adminApiKeyLoading" class="flex items-center gap-2 text-sm text-muted">
                 <UIcon name="i-kubai-loader-circle" class="size-4 animate-spin text-muted" />
@@ -27,6 +20,7 @@
               <SettingGroup v-else-if="!adminApiKeyExists">
                 <SettingRow
                   :label="t('admin.settings.adminApiKey.currentKey')"
+                  :hint="t('admin.settings.adminApiKey.retiredHint')"
                   :summary="t('admin.settings.adminApiKey.notConfigured')"
                   persistent-summary
                   :in-summary="false"
@@ -36,39 +30,28 @@
                       {{ t("admin.settings.adminApiKey.retiredBadge") }}
                     </UBadge>
                   </template>
-                  <template #status>
-                    <p class="pb-3 text-sm text-muted">
-                      {{ t("admin.settings.adminApiKey.retiredHint") }}
-                    </p>
-                  </template>
                 </SettingRow>
               </SettingGroup>
               <!-- Key Exists -->
               <SettingGroup v-else>
                 <SettingRow
                   :label="t('admin.settings.adminApiKey.currentKey')"
+                  :hint="[t('admin.settings.adminApiKey.retiredHint'), t('admin.settings.adminApiKey.securityWarning')]"
                   :summary="adminApiKeyMasked"
                   :on="true"
                   persistent-summary
                   :in-summary="false"
                 >
                   <template #control>
-                    <div class="flex flex-col gap-2">
-                      <div class="flex gap-2">
-                        <UButton
-                          @click="deleteAdminApiKey"
-                          :disabled="adminApiKeyOperating"
-                          color="error"
-                          variant="soft"
-                          size="sm"
-                        >
-                          {{ t("admin.settings.adminApiKey.delete") }}
-                        </UButton>
-                      </div>
-                      <p class="text-sm text-muted">
-                        {{ t("admin.settings.adminApiKey.retiredHint") }}
-                      </p>
-                    </div>
+                    <UButton
+                      @click="deleteAdminApiKey"
+                      :disabled="adminApiKeyOperating"
+                      color="error"
+                      variant="soft"
+                      size="sm"
+                    >
+                      {{ t("admin.settings.adminApiKey.delete") }}
+                    </UButton>
                   </template>
                   <!-- Newly Generated Key Display: live state, never folded away -->
                   <template #status>
@@ -476,6 +459,7 @@
           <SettingsSection
             :title="t('admin.settings.panelRateLimit.title')"
             :description="t('admin.settings.panelRateLimit.description')"
+            :help="t('admin.settings.panelRateLimit.proxySafeNote')"
             :loading="panelRateLimitLoading"
           >
             <template #actions>
@@ -510,13 +494,6 @@
                   </UButton>
                 </template>
               </UAlert>
-              <!-- 计数维度说明：按账号计数，反代部署无误伤 -->
-              <UAlert
-                color="info"
-                variant="subtle"
-                icon="i-kubai-info"
-                :description="t('admin.settings.panelRateLimit.proxySafeNote')"
-              />
               <SettingGroup v-if="panelRateLimitLoaded">
                 <SettingRow
                   :label="t('admin.settings.panelRateLimit.enabled')"
@@ -616,6 +593,7 @@
             id="settings-admin-auth-probe"
             :title="t('admin.settings.adminAuthProbe.title')"
             :description="t('admin.settings.adminAuthProbe.description')"
+            :help="t('admin.settings.adminAuthProbe.privacyNote')"
             :loading="adminAuthProbeLoading"
           >
             <template #actions>
@@ -629,12 +607,6 @@
               </UButton>
             </template>
             <SettingPanel hide-summary>
-              <UAlert
-                color="warning"
-                variant="subtle"
-                icon="i-kubai-shield-alert"
-                :description="t('admin.settings.adminAuthProbe.privacyNote')"
-              />
               <SettingGroup>
                 <SettingRow
                   :label="t('admin.settings.adminAuthProbe.enabled')"
@@ -874,8 +846,14 @@
                             </template>
                           </SettingRow>
                           <div class="settings-subhead">
-                            <h5>{{ t("admin.settings.tencentCaptcha.appCredentialsTitle") }}</h5>
-                            <p>{{ t("admin.settings.tencentCaptcha.appCredentialsHint") }}</p>
+                            <h5 class="inline-flex items-center">
+                              <span>{{ t("admin.settings.tencentCaptcha.appCredentialsTitle") }}</span>
+                              <HelpTooltip
+                                trigger="auto"
+                                :content="t('admin.settings.tencentCaptcha.appCredentialsHint')"
+                                :aria-label="t('admin.settings.tencentCaptcha.appCredentialsTitle')"
+                              />
+                            </h5>
                           </div>
                           <SettingRow wide-control :label="t('admin.settings.tencentCaptcha.appId')" :on="true" :in-summary="false">
                             <template #control>
@@ -906,8 +884,14 @@
                             </template>
                           </SettingRow>
                           <div class="settings-subhead">
-                            <h5>{{ t("admin.settings.tencentCaptcha.cloudCredentialsTitle") }}</h5>
-                            <p>{{ t("admin.settings.tencentCaptcha.cloudCredentialsHint") }}</p>
+                            <h5 class="inline-flex items-center">
+                              <span>{{ t("admin.settings.tencentCaptcha.cloudCredentialsTitle") }}</span>
+                              <HelpTooltip
+                                trigger="auto"
+                                :content="t('admin.settings.tencentCaptcha.cloudCredentialsHint')"
+                                :aria-label="t('admin.settings.tencentCaptcha.cloudCredentialsTitle')"
+                              />
+                            </h5>
                           </div>
                           <SettingRow
                             wide-control
@@ -944,9 +928,7 @@
                             </template>
                           </SettingRow>
                         <div class="settings-footnote">
-                          <p>{{ t("admin.settings.tencentCaptcha.camPermissionHint") }}</p>
-                          <p>{{ t("admin.settings.tencentCaptcha.aidEncryptedHint") }}</p>
-                          <div class="flex flex-wrap gap-x-4 gap-y-1">
+                          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                             <a
                               :href="tencentCaptchaLinks.console"
                               target="_blank"
@@ -963,6 +945,10 @@
                             >
                               {{ t("admin.settings.tencentCaptcha.createCloudKeys") }}
                             </a>
+                            <HelpTooltip trigger="auto" width-class="w-72" :aria-label="t('admin.settings.tencentCaptcha.cloudCredentialsTitle')">
+                              <span class="block">{{ t("admin.settings.tencentCaptcha.camPermissionHint") }}</span>
+                              <span class="mt-1 block text-muted">{{ t("admin.settings.tencentCaptcha.aidEncryptedHint") }}</span>
+                            </HelpTooltip>
                             <a
                               :href="tencentCaptchaLinks.webDocs"
                               target="_blank"
@@ -1114,13 +1100,7 @@
                             'GitHub OAuth App needs read:user user:email scopes. Use the backend callback URL below.',
                           )"
                     :on="form.github_oauth_enabled">
-                    <template #control>
-                      <Toggle v-model="form.github_oauth_enabled" />
-                    </template>
-                  </SettingRow>
-
-                  <div v-if="form.github_oauth_enabled" class="mt-4 space-y-4">
-                    <div class="rounded-lg bg-elevated px-3 py-2 text-xs text-toned">
+                    <template #hint>
                       <template v-if="isZhLocale">
                         开通引导：GitHub Settings → Developer settings →
                         <a
@@ -1143,8 +1123,13 @@
                         >OAuth Apps</a>
                         → New OAuth App. Use your site origin as Homepage URL and the backend callback URL below as Authorization callback URL.
                       </template>
-                    </div>
+                    </template>
+                    <template #control>
+                      <Toggle v-model="form.github_oauth_enabled" />
+                    </template>
+                  </SettingRow>
 
+                  <div v-if="form.github_oauth_enabled" class="mt-4 space-y-4">
                     <div class="grid">
                       <SettingRow
                   wide-control
@@ -1233,10 +1218,16 @@
                 <div class="">
                   <SettingRow
                     label="Google"
-                    :hint="localText(
-                            'Google OAuth 客户端需要 openid email profile 范围，并在凭据里登记后端回调地址。',
-                            'Google OAuth client needs openid email profile scopes and the backend callback URL registered in credentials.',
-                          )"
+                    :hint="[
+                      localText(
+                        'Google OAuth 客户端需要 openid email profile 范围，并在凭据里登记后端回调地址。',
+                        'Google OAuth client needs openid email profile scopes and the backend callback URL registered in credentials.',
+                      ),
+                      localText(
+                        '开通引导：Google Cloud Console → APIs & Services → OAuth consent screen 完成同意屏幕；Credentials → Create Credentials → OAuth client ID，类型选择 Web application，并把下面地址加入 Authorized redirect URIs。',
+                        'Setup guide: Google Cloud Console → APIs & Services → OAuth consent screen, then Credentials → Create Credentials → OAuth client ID, choose Web application, and add the URL below to Authorized redirect URIs.',
+                      ),
+                    ]"
                     :on="form.google_oauth_enabled">
                     <template #control>
                       <Toggle v-model="form.google_oauth_enabled" />
@@ -1244,15 +1235,6 @@
                   </SettingRow>
 
                   <div v-if="form.google_oauth_enabled" class="mt-4 space-y-4">
-                    <div class="rounded-lg bg-elevated px-3 py-2 text-xs text-toned">
-                      {{
-                        localText(
-                          "开通引导：Google Cloud Console → APIs & Services → OAuth consent screen 完成同意屏幕；Credentials → Create Credentials → OAuth client ID，类型选择 Web application，并把下面地址加入 Authorized redirect URIs。",
-                          "Setup guide: Google Cloud Console → APIs & Services → OAuth consent screen, then Credentials → Create Credentials → OAuth client ID, choose Web application, and add the URL below to Authorized redirect URIs.",
-                        )
-                      }}
-                    </div>
-
                     <div class="grid">
                       <SettingRow
                   wide-control
@@ -1683,20 +1665,6 @@
                     </template>
                   </SettingRow>
                 </div>
-                <UAlert
-                  v-if="
-                    form.wechat_connect_open_enabled &&
-                    (form.wechat_connect_mp_enabled ||
-                      form.wechat_connect_mobile_enabled)
-                  "
-                  color="warning"
-                  variant="subtle"
-                  icon="i-kubai-triangle-alert"
-                >
-                  <template #description>
-
-                  </template>
-                </UAlert>
                 <div class="grid">
                   <SettingRow
                     :label="localText(
@@ -1891,6 +1859,7 @@
                     <div v-if="form.dingtalk_connect_sync_display_name" class="space-y-2">
                       <SettingRow
                         :label="t('admin.settings.dingtalk.syncDisplayNameTarget')"
+                        :hint="t('admin.settings.dingtalk.syncDisplayNameTargetHint')"
                         :on="true"
                         :in-summary="false">
                         <template #control>
@@ -1916,9 +1885,6 @@
                         </template>
                       </SettingRow>
                     </div>
-                    <p v-if="form.dingtalk_connect_sync_display_name" class="text-xs text-dimmed">
-                      {{ t("admin.settings.dingtalk.syncDisplayNameTargetHint") }}
-                    </p>
                   </div>
                   <div
                     v-if="form.dingtalk_connect_corp_restriction_policy === 'internal_only'"
@@ -1926,20 +1892,16 @@
                   >
                     <SettingRow
                       :label="t('admin.settings.dingtalk.syncCorpEmail')"
-                      :hint="t('admin.settings.dingtalk.syncCorpEmailHint')"
+                      :hint="[t('admin.settings.dingtalk.syncCorpEmailHint'), t('admin.settings.dingtalk.syncCorpEmailPermissionHint')]"
                       :on="form.dingtalk_connect_sync_corp_email">
                       <template #control>
                         <Toggle v-model="form.dingtalk_connect_sync_corp_email" />
-                      </template>
-                      <template #status>
-                        <p class="text-xs text-warning mt-2">
-                          {{ t("admin.settings.dingtalk.syncCorpEmailPermissionHint") }}
-                        </p>
                       </template>
                     </SettingRow>
                     <div v-if="form.dingtalk_connect_sync_corp_email" class="space-y-2">
                       <SettingRow
                         :label="t('admin.settings.dingtalk.syncCorpEmailTarget')"
+                        :hint="t('admin.settings.dingtalk.syncCorpEmailTargetHint')"
                         :on="true"
                         :in-summary="false">
                         <template #control>
@@ -1965,9 +1927,6 @@
                         </template>
                       </SettingRow>
                     </div>
-                    <p v-if="form.dingtalk_connect_sync_corp_email" class="text-xs text-dimmed">
-                      {{ t("admin.settings.dingtalk.syncCorpEmailTargetHint") }}
-                    </p>
                   </div>
                   <div
                     v-if="form.dingtalk_connect_corp_restriction_policy === 'internal_only'"
@@ -1975,20 +1934,16 @@
                   >
                     <SettingRow
                       :label="t('admin.settings.dingtalk.syncDept')"
-                      :hint="t('admin.settings.dingtalk.syncDeptHint')"
+                      :hint="[t('admin.settings.dingtalk.syncDeptHint'), t('admin.settings.dingtalk.syncDeptPermissionHint')]"
                       :on="form.dingtalk_connect_sync_dept">
                       <template #control>
                         <Toggle v-model="form.dingtalk_connect_sync_dept" />
-                      </template>
-                      <template #status>
-                        <p class="text-xs text-warning mt-2">
-                          {{ t("admin.settings.dingtalk.syncDeptPermissionHint") }}
-                        </p>
                       </template>
                     </SettingRow>
                     <div v-if="form.dingtalk_connect_sync_dept" class="space-y-2">
                       <SettingRow
                         :label="t('admin.settings.dingtalk.syncDeptTarget')"
+                        :hint="t('admin.settings.dingtalk.syncDeptTargetHint')"
                         :on="true"
                         :in-summary="false">
                         <template #control>
@@ -2014,9 +1969,6 @@
                         </template>
                       </SettingRow>
                     </div>
-                    <p v-if="form.dingtalk_connect_sync_dept" class="text-xs text-dimmed">
-                      {{ t("admin.settings.dingtalk.syncDeptTargetHint") }}
-                    </p>
                   </div>
                 </div>
               </template>
@@ -2408,6 +2360,7 @@ import { useI18n } from "vue-i18n";
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
 import AdvancedEngineeringPanel from "@/views/admin/settings/AdvancedEngineeringPanel.vue";
 import GatewayIPNoticeSettings from "@/views/admin/settings/GatewayIPNoticeSettings.vue";
+import HelpTooltip from "@/components/common/HelpTooltip.vue";
 import GitHubMark from "@/components/auth/GitHubMark.vue";
 import GoogleMark from "@/components/auth/GoogleMark.vue";
 import KeyRotationRiskAckSettings from "@/views/admin/settings/KeyRotationRiskAckSettings.vue";

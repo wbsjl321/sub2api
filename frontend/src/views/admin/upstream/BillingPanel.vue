@@ -48,22 +48,19 @@
       </template>
     </UpstreamChannelContextBar>
 
-    <UAlert
-      v-if="!channelId"
-      color="neutral"
-      variant="subtle"
-      icon="i-kubai-info"
-      :title="t('upstreamChannels.billing.noChannelHint')"
-    />
-    <UAlert
+    <p v-if="!channelId" class="py-4 text-sm text-muted">
+      {{ t('upstreamChannels.billing.noChannelHint') }}
+    </p>
+    <div
       v-if="isNewAPI"
-      color="info"
-      variant="subtle"
-      icon="i-kubai-sparkles"
-      :title="t('upstreamChannels.billing.newApiInfoTitle')"
-      :description="t('upstreamChannels.billing.newApiInfoDesc')"
       data-test="newapi-billing-hint"
-    />
+      class="flex items-center gap-1.5 text-xs text-muted"
+    >
+      <UBadge color="info" variant="subtle" size="xs" icon="i-kubai-sparkles">
+        {{ t('upstreamChannels.billing.newApiInfoTitle') }}
+      </UBadge>
+      <HelpTooltip :content="t('upstreamChannels.billing.newApiInfoDesc')" width-class="w-72" />
+    </div>
     <UAlert
       v-if="error"
       role="alert"
@@ -174,7 +171,10 @@
     <!-- Recharge (Sub2API only) -->
     <UPageCard v-if="tab === 'recharge' && !isNewAPI" variant="outline" :ui="{ container: 'p-4 sm:p-5 gap-y-4' }">
       <div>
-        <h3 class="text-sm font-semibold text-highlighted">{{ t('upstreamChannels.billing.rechargeTitle') }}</h3>
+        <div class="flex items-center gap-1.5">
+          <h3 class="text-sm font-semibold text-highlighted">{{ t('upstreamChannels.billing.rechargeTitle') }}</h3>
+          <HelpTooltip :content="t('upstreamChannels.billing.rechargeNote')" width-class="w-72" />
+        </div>
         <p class="mt-0.5 text-xs tabular-nums text-muted">
           {{ t('upstreamChannels.billing.amountRange', { min: activeMinAmount ?? '—', max: activeMaxAmount ?? '—' }) }}
           <span v-if="info?.help_text"> · {{ info.help_text }}</span>
@@ -200,8 +200,7 @@
           />
         </UFormField>
       </div>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-3">
-        <p class="text-xs text-muted">{{ t('upstreamChannels.billing.rechargeNote') }}</p>
+      <div class="flex flex-wrap items-center justify-end gap-3 border-t border-default pt-3">
         <UButton
           :loading="submitting"
           :disabled="!channelId || loading"
@@ -353,6 +352,7 @@ import { useI18n } from 'vue-i18n'
 import QRCode from 'qrcode'
 import Select from '@/components/common/Select.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import UpstreamChannelContextBar from '@/components/admin/upstream/UpstreamChannelContextBar.vue'
 import { writeClipboardText } from '@/composables/useClipboard'

@@ -25,7 +25,7 @@
               {{ t("cloudflareEmailGuide.badge") }}
             </UBadge>
           </div>
-          <p class="mt-0.5 text-xs leading-snug text-muted">
+          <p class="mt-0.5 hidden text-xs leading-snug text-muted sm:block">
             {{ t("cloudflareEmailGuide.subtitle") }}
           </p>
         </div>
@@ -119,18 +119,10 @@
         </li>
       </ol>
 
-      <div
-        class="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-3 text-xs leading-relaxed text-default"
-      >
-        <UIcon
-          name="i-kubai-triangle-alert"
-          class="mt-0.5 size-4 shrink-0 text-warning"
-        />
-        <div class="min-w-0">
-          <span class="font-semibold text-highlighted">{{ t("cloudflareEmailGuide.planNoteTitle") }}</span>
-          <span class="ml-1">{{ t("cloudflareEmailGuide.planNoteDesc") }}</span>
-        </div>
-      </div>
+      <p class="text-xs leading-relaxed text-muted">
+        <strong class="font-medium text-default">{{ t("cloudflareEmailGuide.planNoteTitle") }}</strong>
+        <span class="ml-1">{{ t("cloudflareEmailGuide.planNoteDesc") }}</span>
+      </p>
 
       <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
         <a

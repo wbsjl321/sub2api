@@ -190,7 +190,7 @@ var (
 	ErrSubsiteWithdrawalDebtExists            = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_DEBT_EXISTS", "cannot withdraw while commission debt balance is non-zero")
 	ErrSubsiteWithdrawalAmountTooLow          = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_AMOUNT_TOO_LOW", "withdrawal amount is below minimum threshold")
 	ErrSubsiteWithdrawalAmountInvalid         = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_AMOUNT_INVALID", "invalid withdrawal amount")
-	ErrSubsiteWithdrawalAmountPrecision       = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_AMOUNT_PRECISION", "withdrawal amount supports at most 2 decimal places")
+	ErrSubsiteWithdrawalAmountPrecision       = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_AMOUNT_PRECISION", "withdrawal amount must be a whole integer")
 	ErrSubsiteWithdrawalRejectReasonRequired  = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_REJECT_REASON_REQUIRED", "reject reason is required")
 	ErrSubsiteWithdrawalIdempotencyInvalid    = infraerrors.BadRequest("SUBSITE_WITHDRAWAL_IDEMPOTENCY_INVALID", "idempotency key contains unsupported characters or exceeds max length")
 	ErrSubsiteWithdrawalIdempotencyConflict   = infraerrors.Conflict("SUBSITE_WITHDRAWAL_IDEMPOTENCY_CONFLICT", "idempotency key already used with different withdrawal parameters")
@@ -253,6 +253,7 @@ type SubsiteTenant struct {
 	ModelPlazaDescription     string   `json:"model_plaza_description"`
 	ShowMainAnnouncements     *bool    `json:"show_main_announcements,omitempty"`
 	ShowSelfOperatedMonitor   *bool    `json:"show_self_operated_monitor,omitempty"`
+	ShowRateChangeHints       *bool    `json:"show_rate_change_hints,omitempty"`
 	UsageRankingPublicEnabled *bool    `json:"usage_ranking_public_enabled,omitempty"`
 	RebateMode                string   `json:"rebate_mode"`
 	InviteRebateEnabled       bool     `json:"invite_rebate_enabled"`
@@ -269,6 +270,15 @@ func (t *SubsiteTenant) ShouldShowSelfOperatedMonitor() bool {
 		return true
 	}
 	return *t.ShowSelfOperatedMonitor
+}
+
+// ShouldShowRateChangeHints reports whether this subsite exposes recent 48h
+// group rate-change hints (↑/↓ delta) to end-users (defaults to true when unset).
+func (t *SubsiteTenant) ShouldShowRateChangeHints() bool {
+	if t == nil || t.ShowRateChangeHints == nil {
+		return true
+	}
+	return *t.ShowRateChangeHints
 }
 
 // ShouldEnableUsageRankingPublic reports whether this subsite allows customers

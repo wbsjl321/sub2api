@@ -595,7 +595,7 @@
               <div v-if="tokenTooltipData.cache_ttl_overridden" class="flex items-center justify-between gap-4">
                 <span class="text-muted flex items-center gap-1.5">
                   {{ t('usage.cacheTtlOverriddenLabel') }}
-                  <span class="inline-flex items-center rounded-sm px-1 py-px text-[10px] font-medium leading-tight bg-rose-500/20 text-rose-600 dark:text-rose-400 ring-1 ring-inset ring-rose-500/30">R-{{ tokenTooltipData.cache_creation_1h_tokens > 0 ? '5m' : '1H' }}</span>
+                  <span class="inline-flex items-center rounded-sm px-1 py-px text-[10px] font-medium leading-tight bg-rose-500/20 text-rose-600 dark:text-rose-400 ring-1 ring-inset ring-rose-500/30">R-{{ tokenTooltipData.cache_creation_1h_tokens > 0 ? '1H' : '5m' }}</span>
                 </span>
                 <span class="font-medium text-rose-600 dark:text-rose-400">{{ tokenTooltipData.cache_creation_1h_tokens > 0 ? t('usage.cacheTtlOverridden1h') : t('usage.cacheTtlOverridden5m') }}</span>
               </div>
@@ -1330,7 +1330,8 @@ const formatDuration = (ms: number | null | undefined): string => {
 
 /** Average generated-token throughput after the first token, in output tokens/sec. */
 const MIN_OUTPUT_TOKENS_FOR_RATE = 20
-const MIN_GENERATION_WINDOW_MS_FOR_RATE = 500
+// Keep a 200ms floor to hide buffered-flush spikes (<200ms) without suppressing fast sub-second streaming.
+const MIN_GENERATION_WINDOW_MS_FOR_RATE = 200
 
 const formatOutputRate = (
   outputTokens: number | null | undefined,
@@ -1351,7 +1352,6 @@ const formatOutputRate = (
     || durationsRoundToSameDisplay
   ) return '-'
   const outputRate = tokens * 1000 / generationDuration
-  if (outputRate > tokens) return '-'
   return `${outputRate.toFixed(1)} t/s`
 }
 

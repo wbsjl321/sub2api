@@ -7,10 +7,7 @@
   >
     <div class="space-y-4">
       <!-- Add Plan Button -->
-      <div class="flex items-center justify-between">
-        <p class="text-sm text-muted">
-          {{ t('admin.scheduledTests.title') }}
-        </p>
+      <div class="flex items-center justify-end">
         <UButton icon="i-kubai-plus" :label="t('admin.scheduledTests.addPlan')" @click="showAddForm = !showAddForm" />
       </div>
 
@@ -54,7 +51,7 @@
                 </div>
               </HelpTooltip>
             </label>
-            <UFormField :help="t('admin.scheduledTests.cronHelp')">
+            <UFormField>
               <UInput
                 v-model="newPlan.cron_expression"
                 class="w-full"
@@ -62,10 +59,12 @@
               />
             </UFormField>
           </div>
-          <div v-if="policyGroupSelectOptions.length > 1" class="sm:col-span-2">
-            <label class="mb-1 block text-xs font-medium text-muted">
-              {{ t('admin.scheduledTests.policyGroup') }}
-            </label>
+          <HintFormField
+            v-if="policyGroupSelectOptions.length > 1"
+            class="sm:col-span-2"
+            :label="t('admin.scheduledTests.policyGroup')"
+            :hint="t('admin.scheduledTests.policyGroupHint')"
+          >
             <Select
               v-model="newPlan.group_id"
               :options="policyGroupSelectOptions"
@@ -73,20 +72,16 @@
               :searchable="policyGroupSelectOptions.length > 6"
               data-testid="scheduled-test-create-policy-group"
             />
-            <p class="mt-1 text-xs text-muted">
-              {{ t('admin.scheduledTests.policyGroupHint') }}
-            </p>
-          </div>
+          </HintFormField>
           <ScheduledQualityConfig v-if="newPlan.quality_check_enabled" v-model:provider="newPlan.quality_provider" v-model:config="newPlan.quality_config" :model="newPlan.model_id" />
-          <div v-if="!newPlan.quality_check_enabled" class="sm:col-span-2">
-            <label class="mb-1 block text-xs font-medium text-muted">
-              {{ t('admin.scheduledTests.prompt') }}
-            </label>
+          <HintFormField
+            v-if="!newPlan.quality_check_enabled"
+            class="sm:col-span-2"
+            :label="t('admin.scheduledTests.prompt')"
+            :hint="t('admin.scheduledTests.promptHelp')"
+          >
             <UTextarea v-model="newPlan.prompt_text" :rows="4" class="w-full" :placeholder="t('admin.scheduledTests.promptPlaceholder')" />
-            <p class="mt-1 text-xs text-muted">
-              {{ t('admin.scheduledTests.promptHelp') }}
-            </p>
-          </div>
+          </HintFormField>
           <div>
             <label class="mb-1 flex items-center gap-1 text-xs font-medium text-muted">
               {{ t('admin.scheduledTests.maxResults') }}
@@ -120,25 +115,21 @@
             </label>
           </div>
           <div class="flex items-end">
-            <div>
+            <div class="flex items-center gap-1">
               <label class="flex items-center gap-2 text-sm text-toned">
                 <Toggle :model-value="isQualityMode(newPlan) ? true : newPlan.auto_recover" :disabled="isQualityMode(newPlan)" @update:model-value="newPlan.auto_recover = $event" />
                 {{ t('admin.scheduledTests.autoRecover') }}
               </label>
-              <p class="mt-0.5 text-xs text-muted">
-                {{ t(qualityHintKey(newPlan)) }}
-              </p>
+              <HelpTooltip trigger="auto" :content="t(qualityHintKey(newPlan))" :aria-label="t('admin.scheduledTests.autoRecover')" />
             </div>
           </div>
           <div class="flex items-end">
-            <div>
+            <div class="flex items-center gap-1">
               <label class="flex items-center gap-2 text-sm text-toned">
                 <Toggle v-model="newPlan.quality_check_enabled" />
                 {{ t('admin.scheduledTests.qualityCheck') }}
               </label>
-              <p class="mt-0.5 text-xs text-muted">
-                {{ t('admin.scheduledTests.qualityCheckHelp') }}
-              </p>
+              <HelpTooltip trigger="auto" :content="t('admin.scheduledTests.qualityCheckHelp')" :aria-label="t('admin.scheduledTests.qualityCheck')" />
             </div>
           </div>
         </div>
@@ -301,7 +292,7 @@
                     </div>
                   </HelpTooltip>
                 </label>
-                <UFormField :help="t('admin.scheduledTests.cronHelp')">
+                <UFormField>
                   <UInput
                     v-model="editForm.cron_expression"
                     class="w-full"
@@ -309,10 +300,12 @@
                   />
                 </UFormField>
               </div>
-              <div v-if="policyGroupSelectOptions.length > 1" class="sm:col-span-2">
-                <label class="mb-1 block text-xs font-medium text-muted">
-                  {{ t('admin.scheduledTests.policyGroup') }}
-                </label>
+              <HintFormField
+                v-if="policyGroupSelectOptions.length > 1"
+                class="sm:col-span-2"
+                :label="t('admin.scheduledTests.policyGroup')"
+                :hint="t('admin.scheduledTests.policyGroupHint')"
+              >
                 <Select
                   v-model="editForm.group_id"
                   :options="policyGroupSelectOptions"
@@ -320,20 +313,16 @@
                   :searchable="policyGroupSelectOptions.length > 6"
                   data-testid="scheduled-test-edit-policy-group"
                 />
-                <p class="mt-1 text-xs text-muted">
-                  {{ t('admin.scheduledTests.policyGroupHint') }}
-                </p>
-              </div>
+              </HintFormField>
               <ScheduledQualityConfig v-if="editForm.quality_check_enabled" v-model:provider="editForm.quality_provider" v-model:config="editForm.quality_config" :model="editForm.model_id" />
-              <div v-if="!editForm.quality_check_enabled" class="sm:col-span-2">
-                <label class="mb-1 block text-xs font-medium text-muted">
-                  {{ t('admin.scheduledTests.prompt') }}
-                </label>
+              <HintFormField
+                v-if="!editForm.quality_check_enabled"
+                class="sm:col-span-2"
+                :label="t('admin.scheduledTests.prompt')"
+                :hint="t('admin.scheduledTests.promptHelp')"
+              >
                 <UTextarea v-model="editForm.prompt_text" :rows="4" class="w-full" :placeholder="t('admin.scheduledTests.promptPlaceholder')" />
-                <p class="mt-1 text-xs text-muted">
-                  {{ t('admin.scheduledTests.promptHelp') }}
-                </p>
-              </div>
+              </HintFormField>
               <div>
                 <label class="mb-1 flex items-center gap-1 text-xs font-medium text-muted">
                   {{ t('admin.scheduledTests.maxResults') }}
@@ -367,25 +356,21 @@
                 </label>
               </div>
               <div class="flex items-end">
-                <div>
+                <div class="flex items-center gap-1">
                   <label class="flex items-center gap-2 text-sm text-toned">
                     <Toggle :model-value="isQualityMode(editForm) ? true : editForm.auto_recover" :disabled="isQualityMode(editForm)" @update:model-value="editForm.auto_recover = $event" />
                     {{ t('admin.scheduledTests.autoRecover') }}
                   </label>
-                  <p class="mt-0.5 text-xs text-muted">
-                    {{ t(qualityHintKey(editForm)) }}
-                  </p>
+                  <HelpTooltip trigger="auto" :content="t(qualityHintKey(editForm))" :aria-label="t('admin.scheduledTests.autoRecover')" />
                 </div>
               </div>
               <div class="flex items-end">
-                <div>
+                <div class="flex items-center gap-1">
                   <label class="flex items-center gap-2 text-sm text-toned">
                     <Toggle v-model="editForm.quality_check_enabled" />
                     {{ t('admin.scheduledTests.qualityCheck') }}
                   </label>
-                  <p class="mt-0.5 text-xs text-muted">
-                    {{ t('admin.scheduledTests.qualityCheckHelp') }}
-                  </p>
+                  <HelpTooltip trigger="auto" :content="t('admin.scheduledTests.qualityCheckHelp')" :aria-label="t('admin.scheduledTests.qualityCheck')" />
                 </div>
               </div>
             </div>
@@ -407,10 +392,12 @@
               {{ t('admin.scheduledTests.results') }}
             </div>
             <div v-if="plan.quality_check_enabled && plan.quality_provider === 'chanshui'" class="mb-3 rounded-lg bg-blue-50 p-3 text-xs text-blue-800 dark:bg-blue-900/20 dark:text-blue-200" data-testid="audit-progress" role="status">
-              <div class="font-medium">{{ t('admin.scheduledTests.chanshui') }} · {{ auditProgressLabel(plan) }}</div>
+              <div class="flex items-center gap-1 font-medium">
+                <span>{{ t('admin.scheduledTests.chanshui') }} · {{ auditProgressLabel(plan) }}</span>
+                <HelpTooltip trigger="auto" :content="t('admin.scheduledTests.auditHistoryHint')" :aria-label="t('admin.scheduledTests.chanshui')" />
+              </div>
               <div v-if="plan.active_audit?.id" class="mt-1 font-mono">{{ plan.active_audit.id }}</div>
               <div v-if="plan.next_run_at" class="mt-1">{{ t('admin.scheduledTests.nextRun') }}: {{ formatDateTime(plan.next_run_at) }}</div>
-              <p class="mt-1">{{ t('admin.scheduledTests.auditHistoryHint') }}</p>
             </div>
 
             <!-- Results Loading -->
@@ -486,9 +473,20 @@
                       <span v-if="selectedResult.finished_at"> · {{ formatDateTime(selectedResult.finished_at) }}</span>
                     </div>
                   </div>
-                  <div v-if="!selectedReport" class="flex items-center gap-1 rounded-lg bg-muted p-1">
-                    <UButton color="neutral" :variant="previewMode === 'preview' ? 'outline' : 'ghost'" size="xs" :label="t('admin.scheduledTests.preview')" @click="previewMode = 'preview'" />
-                    <UButton color="neutral" :variant="previewMode === 'source' ? 'outline' : 'ghost'" size="xs" :label="t('admin.scheduledTests.source')" @click="previewMode = 'source'" />
+                  <div v-if="!selectedReport" class="flex flex-wrap items-center justify-end gap-2">
+                    <UButton
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      :label="t('admin.scheduledTests.restoreOriginal')"
+                      :disabled="!hasDraft"
+                      data-testid="scheduled-test-restore-original"
+                      @click="restoreOriginal"
+                    />
+                    <div class="flex items-center gap-1 rounded-lg bg-muted p-1">
+                      <UButton color="neutral" :variant="previewMode === 'preview' ? 'outline' : 'ghost'" size="xs" :label="t('admin.scheduledTests.preview')" @click="previewMode = 'preview'" />
+                      <UButton color="neutral" :variant="previewMode === 'source' ? 'outline' : 'ghost'" size="xs" :label="t('admin.scheduledTests.source')" @click="previewMode = 'source'" />
+                    </div>
                   </div>
                 </div>
 
@@ -505,19 +503,30 @@
 
                 <ChanshuiAuditReport v-if="selectedChanshuiReport" :report="selectedChanshuiReport" />
                 <ProbeAuditReport v-else-if="selectedProbeReport" :report="selectedProbeReport" />
-                <div v-else-if="previewMode === 'preview' && isPreviewable(selectedResult.response_text)" class="overflow-hidden rounded-b-xl bg-muted">
+                <div v-else-if="previewMode === 'preview'" class="overflow-hidden rounded-b-xl bg-muted">
                   <iframe
-                    :srcdoc="selectedResult.response_text"
+                    v-if="previewHtml"
+                    :srcdoc="previewHtml"
                     class="h-104 w-full border-0 bg-white"
                     sandbox=""
                     referrerpolicy="no-referrer"
                     :title="t('admin.scheduledTests.preview')"
                   />
+                  <div v-else class="flex min-h-64 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="scheduled-test-preview-unavailable">
+                    <p class="text-xs text-muted">{{ t('admin.scheduledTests.previewUnavailable') }}</p>
+                    <UButton color="neutral" variant="subtle" size="xs" :label="t('admin.scheduledTests.editSource')" @click="previewMode = 'source'" />
+                  </div>
                 </div>
-                <pre
-                  v-else
-                  class="max-h-112 min-h-64 overflow-auto whitespace-pre-wrap wrap-break-word rounded-b-xl bg-neutral-950 p-4 text-xs leading-5 text-neutral-200"
-                >{{ selectedResult.response_text || selectedResult.error_message || t('admin.scheduledTests.noResponse') }}</pre>
+                <div v-else class="max-h-112 min-h-64 overflow-auto rounded-b-xl bg-neutral-950 p-4">
+                  <textarea
+                    v-model="sourceText"
+                    class="min-h-56 w-full resize-y whitespace-pre-wrap break-words bg-transparent font-mono text-xs leading-5 text-neutral-200 outline-none"
+                    :aria-label="t('admin.scheduledTests.source')"
+                    :placeholder="t('admin.scheduledTests.noResponse')"
+                    spellcheck="false"
+                    data-testid="scheduled-test-source-editor"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -545,12 +554,14 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
+import HintFormField from '@/components/common/HintFormField.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { Icon } from '@/components/icons'
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime } from '@/utils/format'
+import { extractPreviewableHtml } from '@/utils/scheduledTestHtml'
 import type { ChanshuiQualityConfig, ScheduledTestPlan, ScheduledTestResult } from '@/types'
 
 import ScheduledQualityConfig from './ScheduledQualityConfig.vue'
@@ -596,6 +607,8 @@ const results = ref<ScheduledTestResult[]>([])
 const expandedPlanId = ref<number | null>(null)
 const selectedResultId = ref<number | null>(null)
 const previewMode = ref<'preview' | 'source'>('preview')
+// Frontend-only drafts keyed by result id; never written back to the backend.
+const drafts = reactive(new Map<number, string>())
 type QualityReport = NonNullable<ReturnType<typeof parseChanshuiReport>> | NonNullable<ReturnType<typeof parseProbeReport>>
 // Cache parsed evidence by immutable result object, not repeatedly in render/filter.
 const reportCache = new WeakMap<ScheduledTestResult, QualityReport | null>()
@@ -743,6 +756,7 @@ watch(
     expandedPlanId.value = null
     selectedResultId.value = null
     resultsRevision = null
+    drafts.clear()
     if (visible && accountId && (!wasVisible || accountId !== previousAccountId)) {
       await loadPlans(() => active)
       if (!active) return
@@ -957,8 +971,24 @@ const resultStatusLabel = (status: string) => {
   return t('admin.scheduledTests.failed')
 }
 
-const isPreviewable = (response: string) => {
-  const content = response.trim().toLowerCase()
-  return content.startsWith('<!doctype html') || content.startsWith('<html')
+const hasDraft = computed(() => selectedResult.value ? drafts.has(selectedResult.value.id) : false)
+const sourceText = computed<string>({
+  get: () => {
+    const result = selectedResult.value
+    if (!result) return ''
+    return drafts.has(result.id) ? drafts.get(result.id)! : (result.response_text ?? '')
+  },
+  set: (value: string) => {
+    if (selectedResult.value) drafts.set(selectedResult.value.id, value)
+  }
+})
+const previewHtml = computed(() => {
+  const result = selectedResult.value
+  if (!result) return null
+  const raw = drafts.has(result.id) ? drafts.get(result.id)! : (result.response_text ?? '')
+  return extractPreviewableHtml(raw)
+})
+const restoreOriginal = () => {
+  if (selectedResult.value) drafts.delete(selectedResult.value.id)
 }
 </script>

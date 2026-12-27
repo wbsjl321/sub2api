@@ -17,12 +17,13 @@ import (
 
 // Cancel rate limit configuration constants.
 const (
-	rateLimitUnitDay           = "day"
-	rateLimitUnitMinute        = "minute"
-	rateLimitUnitHour          = "hour"
-	rateLimitModeFixed         = "fixed"
-	checkPaidResultAlreadyPaid = "already_paid"
-	checkPaidResultCancelled   = "cancelled"
+	rateLimitUnitDay               = "day"
+	rateLimitUnitMinute            = "minute"
+	rateLimitUnitHour              = "hour"
+	rateLimitModeFixed             = "fixed"
+	checkPaidResultAlreadyPaid     = "already_paid"
+	checkPaidResultPaidUnfulfilled = "paid_unfulfilled"
+	checkPaidResultCancelled       = "cancelled"
 	// checkPaidResultQueryFailed means the upstream status is unknown: the
 	// order may already be paid, so expiry must not close it yet.
 	checkPaidResultQueryFailed = "query_failed"
@@ -131,6 +132,11 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *PaymentOrder, fs, op
 		switch s.checkPaid(ctx, o) {
 		case checkPaidResultAlreadyPaid:
 			return checkPaidResultAlreadyPaid, nil
+		case checkPaidResultPaidUnfulfilled:
+			if fs == OrderStatusExpired {
+				return checkPaidResultPaidUnfulfilled, nil
+			}
+			return checkPaidResultAlreadyPaid, nil
 		case checkPaidResultQueryFailed:
 			if fs == OrderStatusCancelled {
 				return "", infraerrors.Conflict("PAYMENT_STATUS_UNCERTAIN", "upstream payment status could not be confirmed as unpaid; please retry or wait for callback")
@@ -169,7 +175,13 @@ func (s *PaymentService) reconcilePaid(ctx context.Context, o *PaymentOrder) str
 func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *PaymentOrder, opts checkPaidOptions) string {
 	prov, err := s.getOrderProvider(ctx, o)
 	if err != nil {
-		return ""
+		// The provider could not be constructed (missing/undecryptable config,
+		// disallowed apiBase host, ambiguous legacy binding, ...). That says
+		// nothing about whether the customer already paid upstream, so report
+		// the status as unknown instead of "unpaid": callers must not cancel or
+		// expire a possibly-paid order on a local configuration failure.
+		slog.Warn("resolve order provider failed; upstream status unknown", "orderID", o.ID, "error", err)
+		return checkPaidResultQueryFailed
 	}
 	queryRef := paymentOrderQueryReference(o, prov)
 	if queryRef == "" {
@@ -214,7 +226,9 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *PaymentOrd
 		}
 		if err := s.HandlePaymentNotification(ctx, &payment.PaymentNotification{TradeNo: notificationTradeNo, OrderID: o.OutTradeNo, Amount: resp.Amount, Status: payment.ProviderStatusSuccess, Metadata: resp.Metadata}, prov.ProviderKey()); err != nil {
 			slog.Error("fulfillment failed during checkPaid", "orderID", o.ID, "error", err)
-			// Still return already_paid — order was paid, fulfillment can be retried
+			// Upstream confirmed payment so callers must not cancel or expire the order,
+			// while reconciliation must not count an unfulfilled order as recovered.
+			return checkPaidResultPaidUnfulfilled
 		}
 		return checkPaidResultAlreadyPaid
 	}
@@ -310,7 +324,7 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 	// Only verify orders that are still pending or recently expired
 	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired {
 		result := s.reconcilePaid(ctx, o)
-		if result == checkPaidResultAlreadyPaid {
+		if result == checkPaidResultAlreadyPaid || result == checkPaidResultPaidUnfulfilled {
 			// Reload order to get updated status
 			o, err = GetPaymentOrderByID(ctx, s.entClient, o.ID)
 			if err != nil {
@@ -450,6 +464,9 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 			switch outcome {
 			case checkPaidResultAlreadyPaid:
 				slog.Info("order was paid during expiry", "orderID", o.ID)
+			case checkPaidResultPaidUnfulfilled:
+				skipped++
+				slog.Warn("order was paid upstream but fulfillment failed during expiry, keeping pending and advancing cursor", "orderID", o.ID)
 			case checkPaidResultQueryFailed:
 				skipped++
 				slog.Warn("upstream query failed, keeping order pending for the next expiry run", "orderID", o.ID)
@@ -536,6 +553,9 @@ func (s *PaymentService) createProviderFromInstance(ctx context.Context, inst *P
 	}
 	if inst.PaymentMode != "" {
 		cfg["paymentMode"] = inst.PaymentMode
+	}
+	if err := validateProviderAllowedHosts(inst.ProviderKey, cfg); err != nil {
+		return nil, fmt.Errorf("create provider from instance: %w", err)
 	}
 
 	instID := strconv.FormatInt(int64(inst.ID), 10)

@@ -14,7 +14,19 @@
         />
         <UserPageHeader v-if="paymentPhase === 'select' && !selectedPlan" flush :title="t('nav.buySubscription')">
           <template #actions>
-            <UButton to="/billing" color="neutral" variant="outline" icon="i-kubai-receipt">{{ t('payment.orders.title') }}</UButton>
+            <div class="flex flex-wrap items-center gap-2">
+              <UButton
+                v-if="showTeamBillingNote"
+                :to="teamBillingTarget"
+                color="neutral"
+                variant="ghost"
+                icon="i-kubai-users-round"
+                data-test="payment-team-billing-hint"
+              >
+                {{ t('teams.adapters.goToTeamBilling') }}
+              </UButton>
+              <UButton to="/billing" color="neutral" variant="outline" icon="i-kubai-receipt">{{ t('payment.orders.title') }}</UButton>
+            </div>
           </template>
         </UserPageHeader>
         <RechargeMethodNav
@@ -24,20 +36,6 @@
           :crypto-enabled="cryptoMethodEnabled"
           :redeem-enabled="redeemMethodEnabled"
         />
-        <div
-          v-if="showTeamBillingNote && paymentPhase === 'select' && !selectedPlan"
-          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-default bg-elevated/40 px-3.5 py-2 text-xs text-muted"
-          data-test="payment-team-billing-hint"
-        >
-          <span class="inline-flex items-center gap-2">
-            <UIcon name="i-kubai-users-round" class="size-4 shrink-0 text-primary" aria-hidden="true" />
-            {{ t('teams.adapters.fundTeamHint') }}
-          </span>
-          <router-link :to="teamBillingTarget" class="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-            {{ t('teams.adapters.goToTeamBilling') }}
-            <span aria-hidden="true">→</span>
-          </router-link>
-        </div>
         <div
           v-if="showSkeleton"
           class="space-y-4 py-2"
@@ -58,24 +56,22 @@
         />
         <template v-else>
         <!-- Tab Switcher (hide during payment and subscription confirm) -->
-        <p
-          v-if="isAdmin && tabs.length > 1 && paymentPhase === 'select' && !selectedPlan"
-          class="mb-2 text-xs text-muted"
-          data-test="payment-tabs-admin-hint"
-        >
-          {{ t('payment.tabAdmin.dragHint') }}
-        </p>
-        <ConsoleTabs v-if="tabs.length > 1 && paymentPhase === 'select' && !selectedPlan"
-          id="payment-view" class="signal-payment-tabs" :label="t('payment.title')"
-          :model-value="activeTab" :items="tabs"
-          :reorderable="isAdmin"
-          :default-key="defaultTab"
-          :default-label="t('payment.tabAdmin.defaultBadge')"
-          :set-default-label="t('payment.tabAdmin.setDefault')"
-          @reorder="onTabsReorder"
-          @set-default="onSetDefaultTab"
-          @update:model-value="onSelectPaymentTab"
-        />
+        <div v-if="tabs.length > 1 && paymentPhase === 'select' && !selectedPlan" class="flex items-center gap-1">
+          <ConsoleTabs
+            id="payment-view" class="signal-payment-tabs min-w-0 flex-1" :label="t('payment.title')"
+            :model-value="activeTab" :items="tabs"
+            :reorderable="isAdmin"
+            :default-key="defaultTab"
+            :default-label="t('payment.tabAdmin.defaultBadge')"
+            :set-default-label="t('payment.tabAdmin.setDefault')"
+            @reorder="onTabsReorder"
+            @set-default="onSetDefaultTab"
+            @update:model-value="onSelectPaymentTab"
+          />
+          <span v-if="isAdmin" class="shrink-0" data-test="payment-tabs-admin-hint">
+            <HelpTooltip trigger="auto" :content="t('payment.tabAdmin.dragHint')" :aria-label="t('payment.tabAdmin.dragHint')" />
+          </span>
+        </div>
         <!-- Payment in progress (shared by recharge and subscription) -->
         <template v-if="paymentPhase === 'paying'">
           <PaymentStatusPanel
@@ -209,7 +205,6 @@
               <div class="recharge-center-toolbar">
                 <div>
                   <p class="text-sm font-semibold text-highlighted">{{ t('payment.rechargeCenterTitle') }}</p>
-                  <p class="mt-1 text-xs text-muted">{{ t('payment.rechargeCenterDescription') }}</p>
                   <p class="mt-1 text-xs text-amber-700 dark:text-amber-300">{{ t('payment.rechargeCenterNetworkHint') }}</p>
                 </div>
                 <div v-if="rechargeCenterUrl" class="flex flex-wrap items-center gap-2">
@@ -280,7 +275,8 @@
                   :src="rechargeCenterUrl"
                   :title="t('payment.rechargeCenterTitle')"
                   class="h-[clamp(520px,calc(100dvh-210px),1080px)] min-h-[480px] w-full rounded-md border border-default bg-default sm:min-h-[640px]"
-                  allow="payment *; clipboard-write"
+                  sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                  allow="payment *"
                   allowfullscreen
                   @load="onRechargeCenterLoad"
                   @error="onRechargeCenterError"
@@ -510,6 +506,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import UserPageHeader from '@/components/user/UserPageHeader.vue'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ConsoleTabs from '@/components/common/ConsoleTabs.vue'
 import RechargeMethodNav from '@/components/payment/RechargeMethodNav.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'

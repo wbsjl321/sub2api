@@ -7,13 +7,11 @@
           <div class="icon-orb-primary mt-0.5 flex size-10 shrink-0 items-center justify-center" aria-hidden="true">
             <UIcon name="i-kubai-banknote" class="size-5" />
           </div>
-          <div class="min-w-0 space-y-1">
+          <div class="flex min-w-0 items-center gap-1.5">
             <h2 class="text-base font-semibold text-highlighted">
               {{ t('payoutWithdrawals.title') }}
             </h2>
-            <p class="text-xs leading-5 text-muted">
-              {{ t('payoutWithdrawals.description') }}
-            </p>
+            <HelpTooltip :content="t('payoutWithdrawals.description')" width-class="w-72" />
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
@@ -107,12 +105,10 @@
           <p class="flex items-center gap-1.5 text-[11px] font-medium text-muted sm:text-xs">
             <UIcon name="i-kubai-snowflake" class="size-3.5 shrink-0 text-muted sm:size-4" aria-hidden="true" />
             <span class="min-w-0 break-words">{{ t('payoutWithdrawals.kpi.frozenCommission') }}</span>
+            <HelpTooltip :content="t('payoutWithdrawals.kpi.frozenHint')" width-class="w-56" />
           </p>
           <p class="mt-2 whitespace-normal break-words text-lg font-semibold tabular-nums text-default sm:text-2xl">
             {{ formatUsd(effectiveSummary.frozen_commission, 2) }}
-          </p>
-          <p class="mt-auto pt-1.5 text-[11px] text-muted sm:text-xs">
-            {{ t('payoutWithdrawals.kpi.frozenHint') }}
           </p>
         </div>
 
@@ -123,16 +119,13 @@
           <p class="flex items-center gap-1.5 text-[11px] font-medium text-muted sm:text-xs">
             <UIcon name="i-kubai-badge-verified" class="size-3.5 shrink-0 text-primary sm:size-4" aria-hidden="true" />
             <span class="min-w-0 break-words">{{ t('payoutWithdrawals.kpi.totalWithdrawn') }}</span>
+            <HelpTooltip :content="t('payoutWithdrawals.kpi.totalWithdrawnHint')" width-class="w-56" />
           </p>
           <p class="mt-2 whitespace-normal break-words text-lg font-semibold tabular-nums text-primary sm:text-2xl">
             {{ formatUsd(effectivePaidWithdrawn, 2) }}
           </p>
-          <div class="mt-auto space-y-1.5 pt-1.5">
-            <p class="text-[11px] text-muted sm:text-xs">
-              {{ t('payoutWithdrawals.kpi.totalWithdrawnHint') }}
-            </p>
+          <div v-if="effectiveClawbackDeducted > 0" class="mt-auto pt-1.5">
             <p
-              v-if="effectiveClawbackDeducted > 0"
               class="inline-flex max-w-full items-start gap-1 rounded-md bg-default/75 px-2 py-1 text-[11px] leading-snug text-muted ring-1 ring-inset ring-default/80 tabular-nums whitespace-normal break-words"
               data-testid="kpi-clawback-deducted-note"
             >
@@ -352,12 +345,11 @@
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default/70 pt-3 text-[11px] text-muted">
-            <span class="inline-flex items-center gap-1">
-              <UIcon name="i-kubai-lock" class="size-3 shrink-0" aria-hidden="true" />
-              {{ t('payoutWithdrawals.payoutSection.securityBadge') }}
-            </span>
-            <span v-if="payoutAccount?.last_verified_at" class="tabular-nums">
+          <div
+            v-if="payoutAccount?.last_verified_at"
+            class="flex flex-wrap items-center justify-end gap-2 border-t border-default/70 pt-3 text-[11px] text-muted"
+          >
+            <span class="tabular-nums">
               {{ t('payoutWithdrawals.payoutSection.lastVerifiedAt', { time: formatPayoutDateTime(payoutAccount.last_verified_at) }) }}
             </span>
           </div>
@@ -521,12 +513,11 @@
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-default/70 pt-3 text-[11px] text-muted">
-            <span class="inline-flex items-center gap-1">
-              <UIcon name="i-kubai-lock" class="size-3 shrink-0" aria-hidden="true" />
-              {{ t('payoutWithdrawals.payoutSection.securityBadge') }}
-            </span>
-            <span v-if="payoutAccount?.alipay_qr_sha256" class="font-mono text-[10px] opacity-80">
+          <div
+            v-if="payoutAccount?.alipay_qr_sha256"
+            class="flex flex-wrap items-center justify-end gap-2 border-t border-default/70 pt-3 text-[11px] text-muted"
+          >
+            <span class="font-mono text-[10px] opacity-80">
               SHA-256: {{ payoutAccount.alipay_qr_sha256.slice(0, 12) }}…
             </span>
           </div>
@@ -646,9 +637,18 @@
           </template>
 
           <template #cell-amount="{ row }">
-            <span class="font-semibold tabular-nums text-highlighted">
-              {{ formatExactUsd(row.amount) }}
-            </span>
+            <div class="inline-flex flex-col items-end">
+              <span class="font-semibold tabular-nums text-highlighted">
+                {{ formatExactUsd(row.amount) }}
+              </span>
+              <span
+                v-if="row.payout_method === 'usdt' && formatRowUsdtAmount(row.amount)"
+                class="whitespace-nowrap text-[11px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400"
+                :data-testid="`history-usdt-amount-${row.id}`"
+              >
+                ≈ {{ formatRowUsdtAmount(row.amount) }} USDT
+              </span>
+            </div>
           </template>
 
           <template #cell-payout="{ row }">
@@ -764,13 +764,18 @@
       "
       @close="closeUsdtModal"
     >
-      <form :id="`${formIdPrefix}-usdt-payout-form`" class="space-y-4" data-testid="usdt-edit-modal" @submit.prevent="handleSaveUsdt">
+      <form :id="`${formIdPrefix}-usdt-payout-form`" class="space-y-3" data-testid="usdt-edit-modal" @submit.prevent="handleSaveUsdt">
         <!-- Network Selector Pills -->
         <div class="space-y-2">
-          <label class="block text-xs font-medium text-highlighted">
-            {{ t('payoutWithdrawals.usdtModal.networkLabel') }}
-            <span class="text-error">*</span>
-          </label>
+          <div class="flex items-center gap-1.5">
+            <label class="text-xs font-medium text-highlighted">
+              {{ t('payoutWithdrawals.usdtModal.networkLabel') }}
+              <span class="text-error">*</span>
+            </label>
+            <span class="inline-flex" data-testid="usdt-network-hint">
+              <HelpTooltip :content="t(`payoutWithdrawals.networks.hints.${usdtForm.network}`)" width-class="w-64" />
+            </span>
+          </div>
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
               v-for="net in USDT_NETWORKS"
@@ -791,9 +796,6 @@
               </UBadge>
             </button>
           </div>
-          <p class="text-[11px] text-muted" data-testid="usdt-network-hint">
-            {{ t(`payoutWithdrawals.networks.hints.${usdtForm.network}`) }}
-          </p>
         </div>
 
         <UFormField
@@ -889,7 +891,7 @@
       "
       @close="closeAlipayModal"
     >
-      <form :id="`${formIdPrefix}-alipay-qr-form`" class="space-y-4" data-testid="alipay-upload-modal" @submit.prevent="handleUploadAlipayQr">
+      <form :id="`${formIdPrefix}-alipay-qr-form`" class="space-y-3" data-testid="alipay-upload-modal" @submit.prevent="handleUploadAlipayQr">
         <!-- Dropzone & Local Preview -->
         <div class="space-y-2">
           <input
@@ -906,7 +908,7 @@
             role="button"
             tabindex="0"
             :class="[
-              'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors',
+              'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors',
               alipayDragging
                 ? 'border-primary bg-primary/10'
                 : 'border-default bg-elevated/35 hover:border-primary/60 hover:bg-elevated/60',
@@ -1036,16 +1038,11 @@
           ? t('payoutWithdrawals.clearModal.usdtTitle')
           : t('payoutWithdrawals.clearModal.alipayTitle')
       "
+      :help="t('payoutWithdrawals.clearModal.warning')"
+      help-width-class="w-72"
       @close="closeClearModal"
     >
-      <form :id="`${formIdPrefix}-clear-payout-form`" class="space-y-4" data-testid="payout-clear-modal" @submit.prevent="handleConfirmClearPayout">
-        <UAlert
-          color="warning"
-          variant="subtle"
-          icon="i-kubai-triangle-alert"
-          :title="t('payoutWithdrawals.clearModal.warning')"
-        />
-
+      <form :id="`${formIdPrefix}-clear-payout-form`" class="space-y-3" data-testid="payout-clear-modal" @submit.prevent="handleConfirmClearPayout">
         <!-- Inline Security Verification Card -->
         <PayoutVerifyCard
           v-model:code="verifyCode"
@@ -1096,9 +1093,18 @@
       :title="t('payoutWithdrawals.applyModal.title')"
       @close="closeApplyModal"
     >
+      <template
+        v-if="!needsWithdrawEmailVerify && adapter.requireEmailCodeOnWithdrawWithout2FA && (totpAvailable || passkeyAvailable)"
+        #title-extra
+      >
+        <span class="inline-flex" data-testid="apply-withdraw-2fa-hint">
+          <HelpTooltip :content="t('payoutWithdrawals.applyModal.verify.twoFactorNotice')" width-class="w-64" />
+        </span>
+      </template>
+
       <form
         :id="`${formIdPrefix}-withdrawal-apply-form`"
-        class="space-y-4"
+        class="space-y-3"
         data-testid="withdrawal-apply-modal"
         @submit.prevent="handleSubmitWithdrawal"
       >
@@ -1282,12 +1288,13 @@
         <!-- Locked Payout Snapshot Preview Box -->
         <div
           v-if="applyForm.payout_method === 'usdt' && payoutAccount?.usdt_configured"
-          class="space-y-2 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5 dark:bg-primary/[0.08]"
+          class="space-y-2 rounded-xl border border-primary/25 bg-primary/[0.04] p-3 dark:bg-primary/[0.08]"
           data-testid="apply-snapshot-preview"
         >
           <div class="flex items-center gap-1.5 text-xs font-semibold text-primary">
             <UIcon name="i-kubai-lock" class="size-3.5 shrink-0" aria-hidden="true" />
-            {{ t('payoutWithdrawals.applyModal.snapshotTitle') }}
+            <span>{{ t('payoutWithdrawals.applyModal.snapshotTitle') }}</span>
+            <HelpTooltip :content="t('payoutWithdrawals.applyModal.snapshotNotice')" width-class="w-64" />
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <UBadge color="primary" variant="subtle" size="xs" class="font-mono uppercase">
@@ -1298,19 +1305,17 @@
           <p class="break-all font-mono text-xs text-highlighted">
             {{ payoutAccount.usdt_address }}
           </p>
-          <p class="text-[11px] leading-4 text-muted">
-            {{ t('payoutWithdrawals.applyModal.snapshotNotice') }}
-          </p>
         </div>
 
         <div
           v-else-if="applyForm.payout_method === 'alipay' && payoutAccount?.alipay_configured"
-          class="space-y-2 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5 dark:bg-primary/[0.08]"
+          class="space-y-2 rounded-xl border border-primary/25 bg-primary/[0.04] p-3 dark:bg-primary/[0.08]"
           data-testid="apply-snapshot-preview"
         >
           <div class="flex items-center gap-1.5 text-xs font-semibold text-primary">
             <UIcon name="i-kubai-lock" class="size-3.5 shrink-0" aria-hidden="true" />
-            {{ t('payoutWithdrawals.applyModal.snapshotTitle') }}
+            <span>{{ t('payoutWithdrawals.applyModal.snapshotTitle') }}</span>
+            <HelpTooltip :content="t('payoutWithdrawals.applyModal.snapshotNotice')" width-class="w-64" />
           </div>
           <div class="flex items-center gap-3">
             <div v-if="payoutQrObjectUrl" class="shrink-0 rounded-lg bg-white p-1.5 ring-1 ring-black/10">
@@ -1323,12 +1328,9 @@
             <div v-else class="icon-orb-primary flex size-12 shrink-0 items-center justify-center" aria-hidden="true">
               <UIcon name="i-kubai-qr-code" class="size-5" />
             </div>
-            <div class="min-w-0 space-y-0.5">
+            <div class="min-w-0">
               <p class="text-xs font-medium text-highlighted">
                 {{ payoutAccount.alipay_account_name || t('payoutWithdrawals.payoutSection.alipayTitle') }}
-              </p>
-              <p class="text-[11px] leading-4 text-muted">
-                {{ t('payoutWithdrawals.applyModal.snapshotNotice') }}
               </p>
             </div>
           </div>
@@ -1340,9 +1342,9 @@
             <UInput
               :model-value="applyForm.amountText"
               type="number"
-              inputmode="decimal"
-              min="0"
-              step="0.01"
+              inputmode="numeric"
+              min="1"
+              step="1"
               class="w-full"
               :color="applyAmountError ? 'error' : 'neutral'"
               :highlight="Boolean(applyAmountError)"
@@ -1361,8 +1363,18 @@
                 <span>
                   {{ t('payoutWithdrawals.applyModal.availableHint', { amount: formatUsd(effectiveSummary.available_commission, 2) }) }}
                 </span>
+                <span
+                  v-if="hasFractionalAvailable"
+                  class="font-medium text-highlighted"
+                  data-testid="apply-integer-available-hint"
+                >
+                  {{ t('payoutWithdrawals.applyModal.maxIntegerHint', { amount: formatCompactUsd(maxWithdrawableInteger) }) }}
+                </span>
                 <span v-if="effectiveMinWithdrawalAmount !== null" data-testid="apply-min-withdrawal-hint">
                   {{ t('payoutWithdrawals.kpi.minHint', { amount: formatUsd(effectiveMinWithdrawalAmount, 2) }) }}
+                </span>
+                <span class="text-[11px] text-dimmed" data-testid="apply-integer-only-hint">
+                  {{ t('payoutWithdrawals.applyModal.integerOnlyHint') }}
                 </span>
               </div>
               <div class="flex items-center gap-1.5">
@@ -1371,7 +1383,7 @@
                   size="xs"
                   color="neutral"
                   variant="soft"
-                  :disabled="effectiveSummary.available_commission <= 0"
+                  :disabled="quickAmount25 < 1"
                   label="25%"
                   data-testid="apply-quick-25"
                   @click="fillQuickAmount(0.25)"
@@ -1381,7 +1393,7 @@
                   size="xs"
                   color="neutral"
                   variant="soft"
-                  :disabled="effectiveSummary.available_commission <= 0"
+                  :disabled="quickAmount50 < 1"
                   label="50%"
                   data-testid="apply-quick-50"
                   @click="fillQuickAmount(0.5)"
@@ -1391,7 +1403,7 @@
                   size="xs"
                   color="primary"
                   variant="soft"
-                  :disabled="effectiveSummary.available_commission <= 0"
+                  :disabled="quickAmountAll < 1"
                   :label="t('payoutWithdrawals.applyModal.quickAll')"
                   data-testid="apply-quick-all"
                   @click="fillQuickAmount(1)"
@@ -1402,6 +1414,23 @@
             <p v-if="applyAmountError" class="text-xs text-error" data-testid="apply-amount-error">
               {{ applyAmountError }}
             </p>
+
+            <!-- Live USDT Payout Preview Card -->
+            <div
+              v-if="applyUsdtEstimateAmount && effectiveUsdtRate !== null"
+              class="space-y-1 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-2.5 dark:border-emerald-400/25 dark:bg-emerald-400/[0.08]"
+              data-testid="apply-usdt-estimate-card"
+            >
+              <div class="flex flex-wrap items-center gap-1.5 text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                <UIcon name="i-kubai-coins" class="size-4 shrink-0" aria-hidden="true" />
+                <span data-testid="apply-usdt-estimate-value">
+                  {{ t('payoutWithdrawals.applyModal.usdtEstimateTitle', { usdt: applyUsdtEstimateAmount }) }}
+                </span>
+              </div>
+              <p class="text-[11px] leading-relaxed tabular-nums text-muted wrap-anywhere" data-testid="apply-usdt-estimate-formula">
+                {{ t('payoutWithdrawals.applyModal.usdtEstimateFormula', { rate: formatUsdtRate(effectiveUsdtRate) }) }}
+              </p>
+            </div>
           </div>
         </UFormField>
 
@@ -1446,14 +1475,6 @@
           @send-code="() => withdrawVerify.handleSendVerifyCode('payout_withdraw')"
           @clear-error="withdrawVerify.verifyError.value = ''"
         />
-        <div
-          v-else-if="adapter.requireEmailCodeOnWithdrawWithout2FA && (totpAvailable || passkeyAvailable)"
-          class="flex items-center gap-2 rounded-xl border border-default bg-elevated/45 px-3 py-2 text-xs text-muted"
-          data-testid="apply-withdraw-2fa-hint"
-        >
-          <UIcon name="i-kubai-shield-check" class="size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span>{{ t('payoutWithdrawals.applyModal.verify.twoFactorNotice') }}</span>
-        </div>
       </form>
 
       <template #footer>
@@ -1523,15 +1544,12 @@
           />
         </div>
 
-        <div class="w-full space-y-1 text-xs text-muted">
+        <div v-if="lightboxRecipient || lightboxSha256" class="w-full space-y-1 text-xs text-muted">
           <p v-if="lightboxRecipient" class="font-medium text-highlighted">
             {{ lightboxRecipient }}
           </p>
           <p v-if="lightboxSha256" class="font-mono text-[11px] opacity-85">
             {{ t('payoutWithdrawals.lightbox.shaPrefix') }}: {{ lightboxSha256.slice(0, 16) }}…
-          </p>
-          <p class="text-[11px]">
-            {{ t('payoutWithdrawals.lightbox.scanHint') }}
           </p>
         </div>
       </div>
@@ -1634,6 +1652,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import Select from '@/components/common/Select.vue'
@@ -1650,11 +1669,16 @@ import { isStepUpCancelled } from '@/utils/stepUpErrors'
 import {
   extractPayoutErrorCode,
   extractPayoutErrorMessage,
+  formatCompactUsd,
   formatExactUsd,
   formatPayoutDateTime,
   formatUsd,
+  formatUsdtPayoutAmount,
+  formatUsdtRate,
   normalizePayoutErrorCode,
+  resolveEffectiveUsdtRate,
 } from '@/utils/payoutFormat'
+import { getCryptoCreditRate, type PublicCryptoCreditRate } from '@/api/crypto'
 import {
   ALLOWED_QR_MIMES,
   formatPayoutFileSize as formatFileSize,
@@ -1756,6 +1780,10 @@ const withdrawals = ref<WithdrawalItem[]>([])
 const total = ref(0)
 const listLoading = ref(false)
 const summary = ref<WithdrawalSummary | null>(null)
+const creditRate = ref<PublicCryptoCreditRate | null>(null)
+const creditRateLoading = ref(false)
+let creditRateFetchSeq = 0
+let creditRateController: AbortController | null = null
 
 const query = reactive<{
   page: number
@@ -1816,8 +1844,40 @@ const effectiveClawbackDeducted = computed(() => {
 const effectiveMinWithdrawalAmount = computed<number | null>(() => {
   if (!summary.value) return null
   const value = Number(summary.value.min_withdrawal_amount)
-  return Number.isFinite(value) && value > 0 ? value : null
+  if (!Number.isFinite(value) || value <= 0) return null
+  return Math.max(1, Math.ceil(value - 1e-9))
 })
+
+const effectiveUsdtRate = computed<number | null>(() => {
+  if (creditRate.value?.enabled === false) return null
+  return resolveEffectiveUsdtRate(creditRate.value)
+})
+
+function formatRowUsdtAmount(usdAmount: number | null | undefined): string | null {
+  return formatUsdtPayoutAmount(usdAmount, effectiveUsdtRate.value)
+}
+
+async function loadCreditRate() {
+  creditRateController?.abort()
+  const seq = ++creditRateFetchSeq
+  const controller = new AbortController()
+  creditRateController = controller
+  creditRateLoading.value = true
+  try {
+    const res = await getCryptoCreditRate(controller.signal)
+    if (isUnmounted || seq !== creditRateFetchSeq || controller.signal.aborted) return
+    creditRate.value = res ?? null
+  } catch {
+    // Clear stale rate when crypto rate service becomes disabled or unreachable.
+    if (!isUnmounted && seq === creditRateFetchSeq && !controller.signal.aborted) {
+      creditRate.value = null
+    }
+  } finally {
+    if (!isUnmounted && seq === creditRateFetchSeq) {
+      creditRateLoading.value = false
+    }
+  }
+}
 
 const effectiveDebtBalance = computed(() =>
   Math.max(Number(effectiveSummary.value.debt_balance ?? 0), Number(props.debtBalance ?? 0)),
@@ -2022,6 +2082,7 @@ async function loadWithdrawals() {
 
 async function refresh(): Promise<void> {
   loaded.value = true
+  void loadCreditRate()
   await Promise.all([loadPayoutAccount(), loadWithdrawals()])
 }
 
@@ -2383,7 +2444,7 @@ async function handleConfirmClearPayout() {
 }
 
 // ==================== Modal 4: Apply Withdrawal ====================
-const CENT_AMOUNT_RE = /^\d+(?:\.\d{1,2})?$/
+const INTEGER_AMOUNT_RE = /^[1-9]\d*$/
 const applyModalOpen = ref(false)
 const submittingWithdrawal = ref(false)
 const applyIdempotencyKey = ref('')
@@ -2436,10 +2497,34 @@ const parsedApplyAmount = computed(() => {
   return Number.isFinite(num) ? num : Number.NaN
 })
 
-const hasValidCentPrecision = computed(() => {
+const hasValidIntegerAmount = computed(() => {
   const raw = String(applyForm.amountText ?? '').trim()
   if (!raw) return false
-  return CENT_AMOUNT_RE.test(raw)
+  return INTEGER_AMOUNT_RE.test(raw)
+})
+
+const maxWithdrawableInteger = computed(() =>
+  Math.floor(Math.max(0, effectiveSummary.value.available_commission) + 1e-9),
+)
+
+const hasFractionalAvailable = computed(() => {
+  const avail = Math.max(0, effectiveSummary.value.available_commission)
+  return avail > 0 && Math.abs(avail - Math.floor(avail + 1e-9)) > 1e-6
+})
+
+function computeQuickIntegerAmount(ratio: number): number {
+  const available = Math.max(0, effectiveSummary.value.available_commission)
+  return Math.floor(available * ratio + 1e-9)
+}
+
+const quickAmount25 = computed(() => computeQuickIntegerAmount(0.25))
+const quickAmount50 = computed(() => computeQuickIntegerAmount(0.5))
+const quickAmountAll = computed(() => computeQuickIntegerAmount(1))
+
+const applyUsdtEstimateAmount = computed<string | null>(() => {
+  if (applyForm.payout_method !== 'usdt') return null
+  if (!hasValidIntegerAmount.value) return null
+  return formatUsdtPayoutAmount(parsedApplyAmount.value, effectiveUsdtRate.value)
 })
 
 const applyAmountError = computed(() => {
@@ -2448,7 +2533,7 @@ const applyAmountError = computed(() => {
   if (!Number.isFinite(amount) || amount <= 0) {
     return t('payoutWithdrawals.applyModal.errors.invalidAmount')
   }
-  if (!hasValidCentPrecision.value) {
+  if (!hasValidIntegerAmount.value) {
     return t('payoutWithdrawals.applyModal.errors.invalidPrecision')
   }
   if (!summary.value) return ''
@@ -2474,7 +2559,7 @@ const canSubmitWithdrawal = computed(() => {
   if (applyForm.payout_method === 'usdt' && !payoutAccount.value?.usdt_configured) return false
   if (applyForm.payout_method === 'alipay' && !payoutAccount.value?.alipay_configured) return false
   const amount = parsedApplyAmount.value
-  if (!Number.isFinite(amount) || amount <= 0 || !hasValidCentPrecision.value) return false
+  if (!Number.isFinite(amount) || amount <= 0 || !hasValidIntegerAmount.value) return false
   if (summary.value === null || effectiveMinWithdrawalAmount.value === null) return false
   if (amount + 1e-8 < effectiveMinWithdrawalAmount.value) return false
   if (amount > effectiveSummary.value.available_commission + 1e-8) return false
@@ -2525,6 +2610,9 @@ function openApplyModal() {
   applyIdempotencyKey.value = newClientID()
   withdrawVerify.resetVerifyForm(true)
   applyModalOpen.value = true
+  if (effectiveUsdtRate.value === null && !creditRateLoading.value) {
+    void loadCreditRate()
+  }
 }
 
 function closeApplyModal() {
@@ -2556,9 +2644,8 @@ function jumpFromApplyToConfig(method: PayoutMethod) {
 }
 
 function fillQuickAmount(ratio: number) {
-  const available = Math.max(0, effectiveSummary.value.available_commission)
-  const raw = ratio >= 1 ? Math.floor(available * 100 + 1e-9) / 100 : Math.floor(available * ratio * 100 + 1e-9) / 100
-  applyForm.amountText = raw > 0 ? raw.toFixed(2) : ''
+  const raw = computeQuickIntegerAmount(ratio)
+  applyForm.amountText = raw >= 1 ? String(raw) : ''
   applyAmountTouched.value = true
   syncApplyIdempotencyKey()
 }
@@ -2856,6 +2943,7 @@ onMounted(() => {
 onUnmounted(() => {
   isUnmounted = true
   payoutQrController?.abort()
+  creditRateController?.abort()
   lightboxController?.abort()
   clearPayoutQrObjectUrl()
   revokeAlipayLocalPreview()

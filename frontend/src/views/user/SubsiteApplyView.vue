@@ -23,8 +23,7 @@
       </UserPageHeader>
 
       <!-- Compact inline refresh action on narrow viewports so we never waste an entire 49px toolbar row for one icon -->
-      <div v-if="!isMainSiteBlocked && !isWideNavbar" class="flex items-center justify-between gap-2 px-0.5">
-        <p class="min-w-0 flex-1 text-xs text-muted">{{ t('subsiteApply.description') }}</p>
+      <div v-if="!isMainSiteBlocked && !isWideNavbar" class="flex items-center justify-end px-0.5">
         <UButton
           size="xs"
           color="neutral"
@@ -171,12 +170,22 @@
                       : t('subsiteApply.qualification.balance_fee')
                   }}
                 </UBadge>
-                <span class="text-sm font-semibold tabular-nums text-highlighted">
-                  {{
-                    status.application.fee_amount > 0
-                      ? t('subsiteApply.pending.feePaid', { fee: formatSubsiteUsd(status.application.fee_amount) })
-                      : t('subsiteApply.pending.feeWaived')
-                  }}
+                <span class="inline-flex items-center gap-1 text-sm font-semibold tabular-nums text-highlighted">
+                  <span>
+                    {{
+                      status.application.fee_amount > 0
+                        ? t('subsiteApply.pending.feePaid', { fee: formatSubsiteUsd(status.application.fee_amount) })
+                        : t('subsiteApply.pending.feeWaived')
+                    }}
+                  </span>
+                  <HelpTooltip
+                    v-if="status.application.fee_amount > 0"
+                    trigger="auto"
+                    side="bottom"
+                    width-class="w-72"
+                    :content="t('subsiteApply.pending.refundGuarantee', { fee: formatSubsiteUsd(status.application.fee_amount) })"
+                    :aria-label="t('subsiteApply.pending.qualificationLabel')"
+                  />
                 </span>
               </div>
             </div>
@@ -188,14 +197,6 @@
               {{ status.application.apply_reason }}
             </p>
           </div>
-
-          <UAlert
-            v-if="status.application.fee_amount > 0"
-            color="primary"
-            variant="subtle"
-            icon="i-kubai-shield-check"
-            :title="t('subsiteApply.pending.refundGuarantee', { fee: formatSubsiteUsd(status.application.fee_amount) })"
-          />
         </div>
 
         <!-- Prior Rejected / Closed Notice + Eligible Application Form -->
@@ -251,26 +252,23 @@
           <!-- Dual-Threshold Qualification Card -->
           <div class="surface-card space-y-4 p-4 sm:p-6" data-testid="subsite-apply-threshold-card">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="space-y-0.5">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-base font-semibold text-highlighted">{{ t('subsiteApply.threshold.title') }}</h2>
-                  <UBadge
-                    v-if="status.auto_approve"
-                    color="success"
-                    variant="subtle"
-                    size="xs"
-                    data-testid="subsite-apply-auto-approve-badge"
-                  >
-                    {{ t('subsiteApply.threshold.autoApproveBadge') }}
-                  </UBadge>
-                </div>
-                <p class="text-xs text-muted">
-                  {{
-                    status.auto_approve
-                      ? t('subsiteApply.threshold.autoApproveSubtitle')
-                      : t('subsiteApply.threshold.subtitle')
-                  }}
-                </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base font-semibold text-highlighted">{{ t('subsiteApply.threshold.title') }}</h2>
+                <UBadge
+                  v-if="status.auto_approve"
+                  color="success"
+                  variant="subtle"
+                  size="xs"
+                  data-testid="subsite-apply-auto-approve-badge"
+                >
+                  {{ t('subsiteApply.threshold.autoApproveBadge') }}
+                </UBadge>
+                <HelpTooltip
+                  trigger="auto"
+                  side="bottom"
+                  :content="status.auto_approve ? t('subsiteApply.threshold.autoApproveSubtitle') : t('subsiteApply.threshold.subtitle')"
+                  width-class="w-72"
+                />
               </div>
               <div class="flex items-center gap-2 rounded-xl border border-default bg-muted/30 px-3 py-1.5" data-testid="subsite-apply-spendable-balance">
                 <span class="text-xs text-muted">{{ t('subsiteApply.threshold.spendableBalance') }}</span>
@@ -431,12 +429,7 @@
             data-testid="subsite-apply-form"
             @submit.prevent="handleSubmit"
           >
-            <div>
-              <h2 class="text-base font-semibold text-highlighted">{{ t('subsiteApply.form.title') }}</h2>
-              <p class="mt-0.5 text-xs text-muted">
-                {{ status.auto_approve ? t('subsiteApply.form.autoApproveSubtitle') : t('subsiteApply.form.subtitle') }}
-              </p>
-            </div>
+            <h2 class="text-base font-semibold text-highlighted">{{ t('subsiteApply.form.title') }}</h2>
 
             <UFormField :label="t('subsiteApply.fields.siteName')" required>
               <UInput
@@ -468,14 +461,15 @@
               </template>
             </UFormField>
 
-            <div class="flex flex-col gap-3 border-t border-default pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <p class="text-xs text-muted">
+            <div
+              class="flex flex-col gap-3 border-t border-default pt-4 sm:flex-row sm:items-center"
+              :class="status.qualification_mode === 'cumulative_recharge' ? 'sm:justify-end' : 'sm:justify-between'"
+            >
+              <p v-if="status.qualification_mode !== 'cumulative_recharge'" class="text-xs text-muted">
                 {{
-                  status.qualification_mode === 'cumulative_recharge'
-                    ? (status.auto_approve ? t('subsiteApply.form.freeSubmitAutoNote') : t('subsiteApply.form.freeSubmitNote'))
-                    : (status.auto_approve
-                      ? t('subsiteApply.form.feeSubmitAutoNote', { fee: formatSubsiteUsd(status.balance_fee) })
-                      : t('subsiteApply.form.feeSubmitNote', { fee: formatSubsiteUsd(status.balance_fee) }))
+                  status.auto_approve
+                    ? t('subsiteApply.form.feeSubmitAutoNote', { fee: formatSubsiteUsd(status.balance_fee) })
+                    : t('subsiteApply.form.feeSubmitNote', { fee: formatSubsiteUsd(status.balance_fee) })
                 }}
               </p>
               <UButton
@@ -502,6 +496,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMediaQuery } from '@vueuse/core'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import { NAVBAR_ACTIONS_QUERY } from '@/components/layout/dashboardFrame'
 import UserPageHeader from '@/components/user/UserPageHeader.vue'
 import { useAppStore, useAuthStore } from '@/stores'

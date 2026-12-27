@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import { validateSubsiteWildcardPrefix } from '@/utils/subsiteFormat'
 
 const props = defineProps<{
@@ -108,6 +109,12 @@ defineExpose({ resetPrefix })
         <UBadge color="primary" variant="subtle" size="xs">
           {{ t('subsiteAdmin.domains.wildcard.badge') }}
         </UBadge>
+        <HelpTooltip
+          trigger="auto"
+          side="bottom"
+          :content="t('subsiteAdmin.domains.wildcard.description')"
+          width-class="w-72"
+        />
       </div>
       <UBadge
         :color="quotaReached ? 'warning' : 'neutral'"
@@ -120,18 +127,13 @@ defineExpose({ resetPrefix })
       </UBadge>
     </div>
 
-    <p class="text-xs leading-relaxed text-muted">
-      {{ t('subsiteAdmin.domains.wildcard.description') }}
-    </p>
-
-    <UAlert
+    <p
       v-if="quotaReached"
-      color="info"
-      variant="subtle"
-      icon="i-kubai-info"
-      :title="t('subsiteAdmin.domains.wildcard.quotaReached', { used: usedCount, max: maxPerSubsite })"
+      class="text-xs text-muted"
       data-testid="wildcard-quota-reached-alert"
-    />
+    >
+      {{ t('subsiteAdmin.domains.wildcard.quotaReached', { used: usedCount, max: maxPerSubsite }) }}
+    </p>
 
     <form v-else class="space-y-3" @submit.prevent="handleSubmit">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -201,10 +203,6 @@ defineExpose({ resetPrefix })
         <span class="text-muted">{{ t('subsiteAdmin.domains.wildcard.previewLabel') }}:</span>
         <code class="font-mono font-semibold text-primary wrap-anywhere">https://{{ previewDomain }}</code>
       </div>
-
-      <p class="text-[11px] leading-relaxed text-muted">
-        {{ t('subsiteAdmin.domains.wildcard.customDomainSwitchHint') }}
-      </p>
     </form>
   </div>
 </template>
