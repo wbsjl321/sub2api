@@ -2073,6 +2073,57 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(applyUpstreamBillingProbeDefaults).toHaveBeenCalledWith({ reset_overrides: true });
   });
 
+  it("edits and clears nullable API-key account creation numeric defaults", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+
+    const card = wrapper.get('[data-testid="apikey-account-create-defaults-settings"]');
+    await card.get('[data-testid="apikey-create-default-balance-auto-pause"]').setValue(true);
+    await card.get('[data-testid="apikey-create-default-rate-guard"]').setValue(true);
+    await flushPromises();
+    await card.get('[data-testid="apikey-create-default-rate-guard-mode"]').setValue("custom");
+    await flushPromises();
+
+    const autoPauseThreshold = card.get('[data-testid="apikey-create-default-balance-auto-pause-threshold"]');
+    const maxRateMultiplier = card.get('[data-testid="apikey-create-default-rate-guard-max"]');
+    await autoPauseThreshold.setValue("25.5");
+    await maxRateMultiplier.setValue("1.25");
+    await card.get('[data-testid="apikey-account-create-defaults-save"]').trigger("click");
+    await flushPromises();
+    expect(updateAPIKeyAccountCreateDefaults).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        upstream_balance_auto_pause_enabled: true,
+        upstream_balance_auto_pause_threshold: 25.5,
+        upstream_rate_guard_enabled: true,
+        upstream_rate_guard_mode: "custom",
+        upstream_rate_guard_max_rate_multiplier: 1.25,
+      }),
+    );
+
+    await autoPauseThreshold.setValue("0");
+    await maxRateMultiplier.setValue("0");
+    await card.get('[data-testid="apikey-account-create-defaults-save"]').trigger("click");
+    await flushPromises();
+    expect(updateAPIKeyAccountCreateDefaults).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        upstream_balance_auto_pause_threshold: 0,
+        upstream_rate_guard_max_rate_multiplier: 0,
+      }),
+    );
+
+    await autoPauseThreshold.setValue("");
+    await maxRateMultiplier.setValue("");
+    await card.get('[data-testid="apikey-account-create-defaults-save"]').trigger("click");
+    await flushPromises();
+    expect(updateAPIKeyAccountCreateDefaults).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        upstream_balance_auto_pause_threshold: null,
+        upstream_rate_guard_max_rate_multiplier: null,
+      }),
+    );
+  });
+
   it("loads and saves configurable Grok cross-client model mapping", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
@@ -3857,6 +3908,45 @@ describe("admin SettingsView Anthropic thinking rewrite toggle", () => {
     expect(settingsPayload()).toEqual({ site_name: "Sub2API Saved" });
     expect(setupState?.unsavedChangesCount).toBe(0);
     expect(wrapper.find('[data-testid="settings-unsaved-bar"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("allows saving default_concurrency=0 as unlimited and rejects negative values", async () => {
+    const initialSettings = {
+      ...baseSettingsResponse,
+      default_concurrency: 5,
+    };
+    getSettings.mockResolvedValueOnce(initialSettings);
+    updateSettings.mockImplementationOnce(async (payload) => ({
+      ...initialSettings,
+      ...payload,
+    }));
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openUsersTab(wrapper);
+
+    // Verify input accepts 0 as minimum on the mounted Users tab.
+    const input = wrapper.find('[data-testid="settings-default-concurrency"]');
+    expect(input.exists()).toBe(true);
+    expect(input.attributes("min")).toBe("0");
+    expect(input.attributes("placeholder")).toBe("0");
+
+    // Negative values are rejected client-side without issuing PUT.
+    formOf(wrapper).default_concurrency = -1;
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    // Explicit 0 is accepted, sent as { default_concurrency: 0 }, and preserved in form state.
+    formOf(wrapper).default_concurrency = 0;
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(settingsPayload()).toEqual({ default_concurrency: 0 });
+    expect(formOf(wrapper).default_concurrency).toBe(0);
     wrapper.unmount();
   });
 });
