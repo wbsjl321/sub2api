@@ -759,6 +759,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 	}
 	sizeExcludedIDs := h.gatewayService.GeminiImageSizeExcludedAccountIDs(c.Request.Context(), apiKey.GroupID, reqModel, imageSizeTier)
+	reqLog.Info("gemini.image_size_request_excluded", zap.String("tier", imageSizeTier), zap.Any("excluded", sizeExcludedIDs))
 	for {
 		var selection *service.AccountSelectionResult
 		var routedKey *service.APIKey

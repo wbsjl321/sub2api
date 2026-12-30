@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -114,13 +116,19 @@ func (s *GatewayService) GeminiImageSizeExcludedAccountIDs(ctx context.Context, 
 		return nil
 	}
 	var excluded map[int64]struct{}
+	var dbgTiers []string
 	for _, acc := range accounts {
-		if acc != nil && !acc.SupportsGeminiImageSizeTier(tier) {
+		if acc == nil {
+			continue
+		}
+		dbgTiers = append(dbgTiers, fmt.Sprintf("%d:%v", acc.ID, acc.GeminiImageSizeTiers()))
+		if !acc.SupportsGeminiImageSizeTier(tier) {
 			if excluded == nil {
 				excluded = make(map[int64]struct{})
 			}
 			excluded[acc.ID] = struct{}{}
 		}
 	}
+	slog.Info("gemini.image_size_excluded_helper", "tier", tier, "platform", platform, "accounts", dbgTiers, "excluded", excluded)
 	return excluded
 }
