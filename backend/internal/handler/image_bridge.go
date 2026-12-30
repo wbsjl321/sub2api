@@ -60,6 +60,7 @@ func (w *bridgeCapture) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func (w *bridgeCapture) Pusher() http.Pusher { return nil }
 
 type imageBridge struct {
+	maxImages         int
 	policy            bridgePolicy
 	model, id         string
 	start             int64
@@ -125,6 +126,14 @@ func TryImageBridge(c *gin.Context, h *Handlers, resp bool) bool {
 		bridgeReject(c, 400, e.Error())
 		return true
 	}
+	if len(in.refs) > 0 && kind == "images:generate" {
+		bridgeReject(c, 400, "当前渠道的 "+model+" 仅支持文生图。请移除参考图，或选择支持图生图的模型。")
+		return true
+	}
+	if !resp && !bridgeHasSpace(100<<20) {
+		bridgeReject(c, 503, "图片临时空间不足，请稍后再试")
+		return true
+	}
 	if in.stream && !p.Stream {
 		bridgeReject(c, 400, "请关闭 stream 后重试")
 		return true
@@ -145,7 +154,7 @@ func TryImageBridge(c *gin.Context, h *Handlers, resp bool) bool {
 			return true
 		}
 	}
-	b := &imageBridge{policy: p, model: model, gem: gem, resp: resp, stream: in.stream, start: time.Now().Unix(), id: bridgeRandom(16)}
+	b := &imageBridge{maxImages: in.count, policy: p, model: model, gem: gem, resp: resp, stream: in.stream, start: time.Now().Unix(), id: bridgeRandom(16)}
 	path, ct, data, e := b.convert(c.Request.Context(), in, raw)
 	if e != nil {
 		bridgeReject(c, 400, e.Error())
@@ -266,7 +275,7 @@ func (b *imageBridge) collect(c *gin.Context) bool {
 			parts = append(parts, v)
 		}
 	}
-	if len(parts) == 0 || len(parts) > 4 {
+	if len(parts) == 0 || len(parts) > b.maxImages {
 		return false
 	}
 	for _, part := range parts {

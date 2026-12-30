@@ -27,7 +27,7 @@ func TestBridgeProtocols(t *testing.T) {
 				if e != nil || in.prompt != "a cup" {
 					t.Fatal(e)
 				}
-				b := imageBridge{model: "gemini-nano-banana-3", resp: resp, gem: gem, stream: stream, policy: bridgePolicy{Inline: true, Multi: true}}
+				b := imageBridge{maxImages: 1, model: "gemini-nano-banana-3", resp: resp, gem: gem, stream: stream, policy: bridgePolicy{Inline: true, Multi: true}}
 				path, _, data, e := b.convert(context.Background(), in, raw)
 				if e != nil || gem && service.ExtractGeminiImageSizeTier(data) != "8K" || !gem && path != "/v1/images/generations" {
 					t.Fatal(path, e)
@@ -88,5 +88,16 @@ func TestBridgePolicy(t *testing.T) {
 	}
 	if service.ResolveImageBillingSize("8K", []string{"4096x4096"}).BillingSize != "4K" {
 		t.Fatal("output overrides input")
+	}
+}
+
+func TestBridgeRejectEmptyOutput(t *testing.T) {
+	b := imageBridge{maxImages: 1, resp: true, cap: &bridgeCapture{code: 200}}
+	for _, raw := range []string{`{"data":[]}`, `{"data":[{},{}]}`, `{"data":[{"b64_json":"aGVsbG8="}]}`} {
+		b.cap.buf.Reset()
+		b.cap.buf.WriteString(raw)
+		if b.collect(nil) {
+			t.Fatal(raw)
+		}
 	}
 }

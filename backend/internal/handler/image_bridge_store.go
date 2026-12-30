@@ -59,7 +59,7 @@ func ImageBridgeSettings(c *gin.Context) {
 		return
 	}
 	for k, v := range p.Models {
-		if !bridgeModelName.MatchString(k) || (v != "images" && v != "gemini") {
+		if !bridgeModelName.MatchString(k) || (v != "images" && v != "gemini" && v != "images:generate") {
 			c.Status(400)
 			return
 		}
@@ -145,19 +145,7 @@ func bridgeSave(data []byte, hours int) (string, error) {
 	}
 	bridgeWrite.Lock()
 	defer bridgeWrite.Unlock()
-	files, err := os.ReadDir(bridgeDir)
-	if err != nil {
-		return "", err
-	}
-	used := int64(len(data))
-	for _, f := range files {
-		if bridgeFilePattern.MatchString(f.Name()) {
-			if st, e := f.Info(); e == nil {
-				used += st.Size()
-			}
-		}
-	}
-	if used > 4<<30 {
+	if !bridgeHasSpace(int64(len(data))) {
 		return "", fmt.Errorf("image cache full")
 	}
 	dst := filepath.Join(bridgeDir, id)
@@ -166,4 +154,21 @@ func bridgeSave(data []byte, hours int) (string, error) {
 		return "", err
 	}
 	return "https://" + u.Host + "/v1/bridge-images/" + id + "?s=" + bridgeMAC(id, key), nil
+}
+
+func bridgeHasSpace(reserve int64) bool {
+	files, err := os.ReadDir(bridgeDir)
+	if err != nil {
+		return false
+	}
+	for _, f := range files {
+		if bridgeFilePattern.MatchString(f.Name()) {
+			st, e := f.Info()
+			if e != nil {
+				return false
+			}
+			reserve += st.Size()
+		}
+	}
+	return reserve <= 4<<30
 }
