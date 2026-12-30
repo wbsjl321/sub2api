@@ -10,6 +10,7 @@ const (
 	ImageBillingSize1K = "1K"
 	ImageBillingSize2K = "2K"
 	ImageBillingSize4K = "4K"
+	ImageBillingSize8K = "8K"
 
 	ImageSizeSourceOutput  = "output"
 	ImageSizeSourceInput   = "input"
@@ -35,6 +36,8 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 		return ImageBillingSize1K, true
 	case "2k":
 		return ImageBillingSize2K, true
+	case "8k":
+		return ImageBillingSize8K, true
 	case "4k":
 		return ImageBillingSize4K, true
 	case "2048x2048", "2048x1152":
@@ -52,6 +55,8 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 		maxEdge = height
 	}
 	switch {
+	case maxEdge >= 7680:
+		return ImageBillingSize8K, true
 	case maxEdge <= 1024:
 		return ImageBillingSize1K, true
 	case maxEdge <= 2048:
@@ -233,7 +238,7 @@ func normalizeImageSizeBreakdown(in map[string]int) map[string]int {
 		return nil
 	}
 	out := make(map[string]int, len(in))
-	for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
+	for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K} {
 		if count := in[tier]; count > 0 {
 			out[tier] = count
 		}

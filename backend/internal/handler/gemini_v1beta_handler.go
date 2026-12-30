@@ -1012,6 +1012,14 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
 		}
+		if b := bridgeFrom(c); b != nil && (err == nil || result != nil) {
+			if err != nil || result == nil || !b.collect(c) {
+				return
+			}
+			result.ImageCount = len(b.items)
+			result.ImageOutputSizes = b.sizes
+			service.ApplyForwardImageBillingResolution(result)
+		}
 		if result != nil {
 			if err == nil {
 				h.gatewayService.SettleRouteGroupForwardResult(c.Request.Context(), c, apiKey, reqModel, result)

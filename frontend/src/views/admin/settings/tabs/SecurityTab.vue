@@ -1,5 +1,6 @@
 <template>
   <div class="flex flex-col gap-4 sm:gap-6 lg:gap-12">
+          <ImageBridgeSettings />
           <GatewayIPNoticeSettings />
           <KeyRotationRiskAckSettings />
           <!-- 分权管理密钥：多 key、范围/过期/IP 白名单/撤销审计 -->
@@ -2359,6 +2360,7 @@
 import { useI18n } from "vue-i18n";
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
 import AdvancedEngineeringPanel from "@/views/admin/settings/AdvancedEngineeringPanel.vue";
+import ImageBridgeSettings from "../ImageBridgeSettings.vue";
 import GatewayIPNoticeSettings from "@/views/admin/settings/GatewayIPNoticeSettings.vue";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
 import GitHubMark from "@/components/auth/GitHubMark.vue";

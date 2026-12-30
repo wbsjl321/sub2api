@@ -784,6 +784,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 	adminSettings := admin.Group("/settings")
 	registerScopedAdminKeyRoutes(adminSettings, h, stepUpAuth)
 	{
+		adminSettings.GET("/image-bridge", handler.ImageBridgeSettings)
+		adminSettings.PUT("/image-bridge", gin.HandlerFunc(stepUpAuth), handler.ImageBridgeSettings)
 		adminSettings.GET("", h.Admin.Setting.GetSettings)
 		// 系统设置包含支付/邮件/注册等敏感配置：整表单保存要求 step-up 二次验证。
 		adminSettings.PUT("", gin.HandlerFunc(stepUpAuth), h.Admin.Setting.UpdateSettings)

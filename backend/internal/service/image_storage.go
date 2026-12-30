@@ -453,3 +453,21 @@ func extensionForContentType(ct string) string {
 		return ".png"
 	}
 }
+
+// DownloadBridgeImage reuses the vetted outbound transport (including DNS and redirect checks).
+func DownloadBridgeImage(ctx context.Context, raw string, limit int64) ([]byte, string, error) {
+	u := NewImageResultUploader(nil, "", limit, nil)
+	prev := u.httpClient.CheckRedirect
+	u.httpClient.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) > 3 || r.URL.Scheme != "https" || (r.URL.Port() != "" && r.URL.Port() != "443") {
+			return errors.New("invalid image redirect")
+		}
+		return prev(r, via)
+	}
+	defer u.httpClient.CloseIdleConnections()
+	v, e := url.Parse(raw)
+	if e != nil || v.Scheme != "https" || (v.Port() != "" && v.Port() != "443") {
+		return nil, "", errors.New("HTTPS image required")
+	}
+	return u.download(ctx, raw)
+}

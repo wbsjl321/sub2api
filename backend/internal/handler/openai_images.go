@@ -296,7 +296,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
-		if !parsed.Stream && !jsonKeepaliveStarted {
+		if !parsed.Stream && !jsonKeepaliveStarted && bridgeFrom(c) == nil {
 			stopJSONKeepalive = service.StartOpenAIImagesJSONKeepalive(c, h.openAIImagesJSONKeepaliveInterval())
 			jsonKeepaliveStarted = true
 		}
@@ -456,6 +456,14 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				logGatewayForwardFailureWithWarn(reqLog, c, "openai.images.forward_failed", err, shouldLogOpenAIForwardFailureAsWarn(c, wroteFallback), fields...)
 				return
 			}
+		}
+		if b := bridgeFrom(c); b != nil {
+			if err != nil || result == nil || !b.collect(c) {
+				return
+			}
+			result.ImageCount = len(b.items)
+			result.ImageOutputSizes = b.sizes
+			service.ApplyOpenAIImageBillingResolution(result)
 		}
 		if result != nil {
 			// 排除 spark 影子:其 codex_* 仅由 QueryUsage(/wham/usage bengalfox)更新(外审第7轮 P1)。

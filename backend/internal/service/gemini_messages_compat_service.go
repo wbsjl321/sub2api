@@ -5906,6 +5906,9 @@ func convertClaudeGenerationConfig(req map[string]any) map[string]any {
 }
 
 func (s *GeminiMessagesCompatService) extractImageInputSize(body []byte) string {
+	if tier := ExtractGeminiImageSizeTier(body); tier != "" {
+		return tier
+	}
 	var req struct {
 		GenerationConfig *struct {
 			ImageConfig *struct {
