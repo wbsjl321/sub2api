@@ -2,17 +2,16 @@ package service
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // AccountExtraGeminiImageSizeTiers 是账号允许承接的原生 Gemini 生图尺寸档位列表
 // （1K/2K/4K/8K）。缺省或空列表表示不限；配置后只放行列表内的档位，
 // 供 /v1beta 生图按 imageConfig.imageSize 分流到不同上游账号。
 const AccountExtraGeminiImageSizeTiers = "gemini_image_size_tiers"
-
-var geminiImageSizeTierPattern = regexp.MustCompile(`"(?:imageSize|image_size)"\s*:\s*"([^"]+)"`)
 
 type geminiImageSizeTierCtxKey struct{}
 
@@ -39,11 +38,19 @@ func geminiImageSizeTierFromContext(ctx context.Context) (string, bool) {
 // ExtractGeminiImageSizeTier 从 Gemini 原生请求体中提取 imageConfig.imageSize 档位。
 // 识别 1K/2K/4K/8K，未指定或不认识时返回空串。
 func ExtractGeminiImageSizeTier(body []byte) string {
-	m := geminiImageSizeTierPattern.FindSubmatch(body)
-	if len(m) < 2 {
-		return ""
+	cfg := gjson.GetBytes(body, "generationConfig")
+	if !cfg.Exists() {
+		cfg = gjson.GetBytes(body, "generation_config")
 	}
-	tier := strings.ToUpper(strings.TrimSpace(string(m[1])))
+	img := cfg.Get("imageConfig")
+	if !img.Exists() {
+		img = cfg.Get("image_config")
+	}
+	size := img.Get("imageSize")
+	if !size.Exists() {
+		size = img.Get("image_size")
+	}
+	tier := strings.ToUpper(strings.TrimSpace(size.String()))
 	switch tier {
 	case "1K", "2K", "4K", "8K":
 		return tier

@@ -207,6 +207,7 @@ func managedAccountExtraKeysPreservedOnUpdate() []string {
 		OllamaCloudUsageSnapshotExtraKey,
 		OpenAIAutoResetCreditStateExtraKey,
 		ModelWhitelistAutoSyncExtraKey,
+		AccountExtraGeminiImageSizeTiers,
 		ModelWhitelistAutoSyncStateExtraKey,
 		UpstreamRateGuardExtraKey,
 		UpstreamRateGuardPauseExtraKey,
@@ -243,6 +244,7 @@ func preserveManagedAccountExtra(account *Account, normalizedExtra map[string]an
 		// Preserve runtime snapshots and server-owned pause markers, while
 		// honoring explicit edits to opt-in policy keys.
 		if key == ModelWhitelistAutoSyncExtraKey ||
+			key == AccountExtraGeminiImageSizeTiers ||
 			key == UpstreamRateGuardExtraKey ||
 			key == UpstreamBalanceAlertExtraKey ||
 			key == UpstreamBillingProbeIntervalMinutesExtraKey ||

@@ -764,7 +764,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		var routedKey *service.APIKey
 		finishSelection := requesttiming.Observe(c.Request.Context(), "gemini_account_selection")
 		if boundCache != nil {
-			selection, err = h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, "", modelName, cacheExcluded, "", int64(0))
+			selection, err = h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, "", modelName, mergeAccountExclusionIDs(cacheExcluded, sizeExcludedIDs), "", int64(0))
 			if err == nil && apiKey.GroupID != nil {
 				service.RecordDirectRouteSelection(c.Request.Context(), apiKey.ID, reqModel, sessionKey, *apiKey.GroupID)
 			}
