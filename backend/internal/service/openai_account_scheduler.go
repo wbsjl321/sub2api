@@ -2247,6 +2247,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
 		return false, reason
 	}
+	if vetoed, reason := geminiImageSizeVetoReason(ctx, account); vetoed {
+		return false, reason
+	}
 	if s != nil && s.service != nil {
 		siwcCtx := openAIStickyWeightedSIWCCtx(ctx, req, account.ID)
 		if vetoed, reason := s.service.openAISIWCCapabilityVetoReason(siwcCtx, account); vetoed {

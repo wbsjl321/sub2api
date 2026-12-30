@@ -469,6 +469,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		googleError(c, http.StatusBadRequest, "Request body is empty")
 		return
 	}
+	if imageSizeTier := service.ExtractGeminiImageSizeTier(body); imageSizeTier != "" {
+		c.Request = c.Request.WithContext(service.WithGeminiImageSizeTier(c.Request.Context(), imageSizeTier))
+	}
 
 	setOpsRequestContext(c, modelName, stream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(stream, false)))
