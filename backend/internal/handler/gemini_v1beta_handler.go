@@ -470,6 +470,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		return
 	}
 	if imageSizeTier := service.ExtractGeminiImageSizeTier(body); imageSizeTier != "" {
+		reqLog.Info("gemini.image_size_tier_extracted", zap.String("tier", imageSizeTier))
 		c.Request = c.Request.WithContext(service.WithGeminiImageSizeTier(c.Request.Context(), imageSizeTier))
 	}
 

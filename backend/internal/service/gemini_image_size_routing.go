@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -88,10 +89,16 @@ func (a *Account) SupportsGeminiImageSizeTier(tier string) bool {
 
 func geminiImageSizeVetoReason(ctx context.Context, account *Account) (bool, string) {
 	tier, ok := geminiImageSizeTierFromContext(ctx)
-	if !ok || account == nil {
+	if !ok {
 		return false, ""
 	}
-	if !account.SupportsGeminiImageSizeTier(tier) {
+	if account == nil {
+		slog.Info("gemini.image_size_tier_check", "account_id", int64(0), "tier", tier)
+		return false, ""
+	}
+	supports := account.SupportsGeminiImageSizeTier(tier)
+	slog.Info("gemini.image_size_tier_check", "account_id", account.ID, "tier", tier, "account_tiers", account.GeminiImageSizeTiers(), "supports", supports)
+	if !supports {
 		return true, "gemini_image_size_tier_unsupported"
 	}
 	return false, ""
