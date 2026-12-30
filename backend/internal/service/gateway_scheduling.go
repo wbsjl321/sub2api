@@ -1431,6 +1431,9 @@ func (s *GatewayService) isAccountSchedulableForSelection(account *Account) bool
 }
 
 func (s *GatewayService) isAccountSchedulableForModelSelection(ctx context.Context, account *Account, requestedModel string) bool {
+	if vetoed, _ := geminiImageSizeVetoReason(ctx, account); vetoed {
+		return false
+	}
 	if !account.IsSchedulableForModelWithContext(ctx, requestedModel) {
 		return false
 	}
