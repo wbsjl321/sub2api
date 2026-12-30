@@ -2268,6 +2268,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"openai_passthrough_model_filter",
 		// 生图尺寸档位在候选过滤阶段按本投影判定，裁掉后受限账号会接到不允许的档位。
 		service.AccountExtraOpenAIImageSizeTiers,
+		service.AccountExtraGeminiImageSizeTiers,
 		"openai_copilot_sdk",
 		service.CodexVideoReadBridgeExtraKey,
 		service.CodexVideoReadBridgeLegacyExtraKey,
