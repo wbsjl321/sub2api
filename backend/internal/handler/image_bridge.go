@@ -16,6 +16,7 @@ import (
 	"image"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -128,10 +129,6 @@ func TryImageBridge(c *gin.Context, h *Handlers, resp bool) bool {
 	}
 	if len(in.refs) > 0 && kind == "images:generate" {
 		bridgeReject(c, 400, "当前渠道的 "+model+" 仅支持文生图。请移除参考图，或选择支持图生图的模型。")
-		return true
-	}
-	if !resp && !bridgeHasSpace(100<<20) {
-		bridgeReject(c, 503, "图片临时空间不足，请稍后再试")
 		return true
 	}
 	if in.stream && !p.Stream {
@@ -278,6 +275,10 @@ func (b *imageBridge) collect(c *gin.Context) bool {
 	if len(parts) == 0 || len(parts) > b.maxImages {
 		return false
 	}
+	// Publish only after every output has passed validation. A partial
+	// multi-image response must not leave orphaned cache entries.
+	var images []bridgeOutput
+	var total int
 	for _, part := range parts {
 		var raw []byte
 		var e error
@@ -301,13 +302,23 @@ func (b *imageBridge) collect(c *gin.Context) bool {
 			return false
 		}
 		b.sizes = append(b.sizes, fmt.Sprintf("%dx%d", cfg.Width, cfg.Height))
+		total += len(raw)
+		if total > 100<<20 {
+			return false
+		}
 		if b.resp {
 			b.items = append(b.items, base64.StdEncoding.EncodeToString(raw))
 		} else {
-			link, e := bridgeSave(raw, b.policy.Hours)
-			if e != nil {
-				return false
+			out := bridgeOutput{data: raw}
+			if strings.HasPrefix(s, "https://") && publicBridgeURL(s, os.Getenv("BRIDGE_PUBLIC_IMAGE_HOSTS")) {
+				out.public = strings.Clone(s)
 			}
+			images = append(images, out)
+		}
+	}
+	if !b.resp {
+		links := bridgePublish(images, b.policy.Hours)
+		for _, link := range links {
 			b.items = append(b.items, "![生成图片]("+link+")")
 		}
 	}

@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -103,17 +105,22 @@ func BridgeDownload(c *gin.Context) {
 		c.Status(404)
 		return
 	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("Content-Disposition", "inline")
+	if data := bridgeRAM.get(id, time.Now().Unix()); data != nil {
+		http.ServeContent(c.Writer, c.Request, "image", time.Time{}, bytes.NewReader(data))
+		return
+	}
+	// Existing disk links remain readable until their original expiry.
 	f, e := os.Open(filepath.Join(bridgeDir, id))
 	if e != nil {
 		c.Status(404)
 		return
 	}
 	defer f.Close()
-	c.Header("Cache-Control", "private, no-store")
-	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
-	c.Header("Content-Disposition", "inline")
 	http.ServeContent(c.Writer, c.Request, "image", time.Time{}, f)
 }
 
@@ -121,6 +128,7 @@ var bridgeGC sync.Once
 
 func bridgeCleanup() {
 	for {
+		bridgeRAM.expire(time.Now().Unix())
 		entries, _ := os.ReadDir(bridgeDir)
 		now := time.Now().Unix()
 		for _, entry := range entries {
@@ -132,43 +140,92 @@ func bridgeCleanup() {
 	}
 }
 func StartBridgeCleanup() { bridgeGC.Do(func() { go bridgeCleanup() }) }
-func bridgeSave(data []byte, hours int) (string, error) {
-	id := fmt.Sprintf("%d-%s", time.Now().Add(time.Duration(hours)*time.Hour).Unix(), bridgeRandom(20))
-	key, err := os.ReadFile(bridgeDir + "/signing.key")
-	if err != nil || len(key) != 32 {
-		return "", fmt.Errorf("no signing key")
-	}
-	base, err := os.ReadFile(bridgeDir + "/origin")
-	u, e := url.Parse(strings.TrimSpace(string(base)))
-	if err != nil || e != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid origin")
-	}
-	bridgeWrite.Lock()
-	defer bridgeWrite.Unlock()
-	if !bridgeHasSpace(int64(len(data))) {
-		return "", fmt.Errorf("image cache full")
-	}
-	dst := filepath.Join(bridgeDir, id)
-	if err = os.WriteFile(dst, data, 0600); err != nil {
-		_ = os.Remove(dst)
-		return "", err
-	}
-	return "https://" + u.Host + "/v1/bridge-images/" + id + "?s=" + bridgeMAC(id, key), nil
+
+// Validated bytes only. Never retain upstream credentials or re-fetch a mutable URL.
+type bridgeOutput struct {
+	data   []byte
+	public string
+}
+type bridgeMemory struct {
+	mu          sync.Mutex
+	entries     map[string][]byte
+	used, limit int
 }
 
-func bridgeHasSpace(reserve int64) bool {
-	files, err := os.ReadDir(bridgeDir)
-	if err != nil {
-		return false
-	}
-	for _, f := range files {
-		if bridgeFilePattern.MatchString(f.Name()) {
-			st, e := f.Info()
-			if e != nil {
-				return false
-			}
-			reserve += st.Size()
+var bridgeRAM = bridgeMemory{entries: make(map[string][]byte), limit: 512 << 20}
+
+func (m *bridgeMemory) expireLocked(now int64) {
+	for id, data := range m.entries {
+		if bridgeExpiry(id) <= now {
+			m.used -= len(data)
+			delete(m.entries, id)
 		}
 	}
-	return reserve <= 4<<30
+}
+func (m *bridgeMemory) expire(now int64) { m.mu.Lock(); defer m.mu.Unlock(); m.expireLocked(now) }
+func (m *bridgeMemory) get(id string, now int64) []byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bridgeExpiry(id) <= now {
+		return nil
+	}
+	return m.entries[id]
+}
+
+// Do not evict a still-valid link. Fall back to an inline image at capacity.
+func (m *bridgeMemory) put(id string, data []byte, now int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(data) == 0 || m.entries[id] != nil || bridgeExpiry(id) <= now {
+		return false
+	}
+	if len(m.entries) >= 4096 || len(data) > m.limit-m.used {
+		m.expireLocked(now)
+	}
+	if len(m.entries) >= 4096 || len(data) > m.limit-m.used {
+		return false
+	}
+	m.entries[id] = bytes.Clone(data)
+	m.used += len(data)
+	return true
+}
+
+var bridgePublicPath = regexp.MustCompile(`^/[A-Za-z0-9/_-][A-Za-z0-9/_.-]*$`)
+
+// Explicit public CDN hosts only; never expose query strings or redirects from private links.
+func publicBridgeURL(raw, hosts string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != u.Hostname() || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || raw != "https://"+u.Host+u.Path || !bridgePublicPath.MatchString(u.Path) || strings.Contains(u.Path, "..") {
+		return false
+	}
+	for _, host := range strings.Split(hosts, ",") {
+		if strings.EqualFold(strings.TrimSpace(host), u.Host) {
+			return true
+		}
+	}
+	return false
+}
+func bridgePublish(images []bridgeOutput, hours int) []string {
+	key, _ := os.ReadFile(bridgeDir + "/signing.key")
+	origin, _ := os.ReadFile(bridgeDir + "/origin")
+	return bridgeRAM.links(images, hours, strings.TrimSpace(string(origin)), key, time.Now())
+}
+func (m *bridgeMemory) links(images []bridgeOutput, hours int, origin string, key []byte, now time.Time) []string {
+	u, err := url.Parse(origin)
+	signed := len(key) == 32 && err == nil && u.Scheme == "https" && u.User == nil && u.Host != "" && hours >= 1 && hours <= 24
+	links := make([]string, 0, len(images))
+	for _, out := range images {
+		link := out.public
+		if link == "" && signed {
+			id := fmt.Sprintf("%d-%s", now.Add(time.Duration(hours)*time.Hour).Unix(), bridgeRandom(20))
+			if m.put(id, out.data, now.Unix()) {
+				link = "https://" + u.Host + "/v1/bridge-images/" + id + "?s=" + bridgeMAC(id, key)
+			}
+		}
+		if link == "" {
+			link = "data:" + http.DetectContentType(out.data) + ";base64," + base64.StdEncoding.EncodeToString(out.data)
+		}
+		links = append(links, link)
+	}
+	return links
 }

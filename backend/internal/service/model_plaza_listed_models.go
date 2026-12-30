@@ -92,17 +92,34 @@ func (s *ModelPlazaService) appendAccountListedModels(ctx context.Context, pg *P
 		seen[plazaModelKey(pg.Models[i].Platform, pg.Models[i].Name)] = struct{}{}
 	}
 	gid := g.ID
-	for _, platform := range GroupCatalogPlatforms() {
+	platforms := GroupCatalogPlatforms()
+	// OpenAI groups can route native Gemini images. Visit the primary
+	// platform first so existing channel rows and overlapping IDs win.
+	mixed := g.Platform == PlatformOpenAI && GroupAllowsImageGeneration(g)
+	if mixed {
+		platforms = []string{PlatformOpenAI, PlatformGemini}
+	}
+	for _, platform := range platforms {
 		if !isConcreteRequestPlatform(platform) {
 			continue
 		}
-		if g.Platform != PlatformComposite && g.Platform != platform {
+		crossImage := mixed && platform == PlatformGemini
+		if !crossImage && g.Platform != PlatformComposite && g.Platform != platform {
 			continue
 		}
 		for _, name := range s.listedModels.GetAvailableModels(ctx, &gid, platform) {
 			name = strings.TrimSpace(name)
 			if name == "" || strings.Contains(name, "*") {
 				continue
+			}
+			if crossImage {
+				lower := strings.ToLower(name)
+				if !isImageGenerationModel(lower) && lower != "gemini-3.1-flash-lite-image" && lower != "nano-banana-pro" && !strings.HasPrefix(lower, "gemini-nano-banana-") {
+					continue
+				}
+				if _, exists := seen[plazaModelKey(PlatformOpenAI, name)]; exists {
+					continue
+				}
 			}
 			if platform == PlatformDeepseek && IsDeepSeekToolAlias(name) {
 				continue
