@@ -473,6 +473,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if !account.IsOpenAICompatible() || account.Platform != platform {
 		return "platform_mismatch"
 	}
+	if vetoed, reason := geminiImageSizeVetoReason(ctx, account); vetoed {
+		return reason
+	}
 	// A model mismatch is a permanent capability property. Check it before
 	// cooldown/schedulability state so diagnostics report why the account can
 	// never serve this request instead of misclassifying it as a transient
@@ -1381,6 +1384,10 @@ func (s *OpenAIGatewayService) selectBestAccountPtrs(ctx context.Context, groupI
 		// Skip excluded accounts
 		if _, excluded := excludedIDs[acc.ID]; excluded {
 			filterStats.exclude("excluded")
+			continue
+		}
+		if vetoed, reason := geminiImageSizeVetoReason(ctx, acc); vetoed {
+			filterStats.exclude(reason)
 			continue
 		}
 
