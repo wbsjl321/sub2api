@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -354,6 +355,21 @@ func (c *ModelMetadataCatalog) ensureRegistryAsync(ctx context.Context) {
 	}()
 }
 
+// Local operator descriptions take precedence over the shared catalogue.
+// Keys are exact public IDs; a note must never leak to a related model.
+var localModelDescriptions = sync.OnceValue(func() map[string]string {
+	raw := strings.TrimSpace(os.Getenv("GATEWAY_MODEL_DESCRIPTIONS_JSON"))
+	if raw == "" {
+		return nil
+	}
+	var notes map[string]string
+	if err := json.Unmarshal([]byte(raw), &notes); err != nil {
+		slog.Warn("invalid local model descriptions, ignoring overrides")
+		return nil
+	}
+	return notes
+})
+
 // Resolve returns catalogue metadata for one public model ID. platform is the
 // requesting platform hint and resolvePricing supplies the billed price card;
 // billed prices always win over the registry's reference prices.
@@ -377,6 +393,9 @@ func (c *ModelMetadataCatalog) Resolve(ctx context.Context, modelID, platform st
 		if entry, ok := c.fileCatalog.Lookup(modelID); ok {
 			applyModelCatalogFileOverride(&metadata, entry)
 		}
+	}
+	if note := strings.TrimSpace(localModelDescriptions()[modelID]); note != "" {
+		metadata.Description = note
 	}
 	return metadata
 }
