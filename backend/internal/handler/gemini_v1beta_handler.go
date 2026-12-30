@@ -469,8 +469,8 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		googleError(c, http.StatusBadRequest, "Request body is empty")
 		return
 	}
-	if imageSizeTier := service.ExtractGeminiImageSizeTier(body); imageSizeTier != "" {
-		reqLog.Info("gemini.image_size_tier_extracted", zap.String("tier", imageSizeTier))
+	imageSizeTier := service.ExtractGeminiImageSizeTier(body)
+	if imageSizeTier != "" {
 		c.Request = c.Request.WithContext(service.WithGeminiImageSizeTier(c.Request.Context(), imageSizeTier))
 	}
 
@@ -758,6 +758,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			return
 		}
 	}
+	sizeExcludedIDs := h.gatewayService.GeminiImageSizeExcludedAccountIDs(c.Request.Context(), apiKey.GroupID, reqModel, imageSizeTier)
 	for {
 		var selection *service.AccountSelectionResult
 		var routedKey *service.APIKey
@@ -768,7 +769,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				service.RecordDirectRouteSelection(c.Request.Context(), apiKey.ID, reqModel, sessionKey, *apiKey.GroupID)
 			}
 		} else {
-			selection, routedKey, err = h.gatewayService.SelectAccountAlongKeyRoutes(c.Request.Context(), apiKey, sessionKey, reqModel, fs.FailedAccountIDs, "", int64(0), service.PlatformGemini) // Gemini 不使用会话限制
+			selection, routedKey, err = h.gatewayService.SelectAccountAlongKeyRoutes(c.Request.Context(), apiKey, sessionKey, reqModel, mergeAccountExclusionIDs(fs.FailedAccountIDs, sizeExcludedIDs), "", int64(0), service.PlatformGemini) // Gemini 不使用会话限制
 		}
 		finishSelection()
 		if boundCache != nil && err != nil {
@@ -1375,4 +1376,19 @@ func derefGroupID(groupID *int64) int64 {
 		return 0
 	}
 	return *groupID
+}
+
+// mergeAccountExclusionIDs 合并缺省排除集与按尺寸档位静态排除的账号 ID。
+func mergeAccountExclusionIDs(base, extra map[int64]struct{}) map[int64]struct{} {
+	if len(extra) == 0 {
+		return base
+	}
+	merged := make(map[int64]struct{}, len(base)+len(extra))
+	for id := range base {
+		merged[id] = struct{}{}
+	}
+	for id := range extra {
+		merged[id] = struct{}{}
+	}
+	return merged
 }

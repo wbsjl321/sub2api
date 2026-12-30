@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -89,17 +88,39 @@ func (a *Account) SupportsGeminiImageSizeTier(tier string) bool {
 
 func geminiImageSizeVetoReason(ctx context.Context, account *Account) (bool, string) {
 	tier, ok := geminiImageSizeTierFromContext(ctx)
-	if !ok {
+	if !ok || account == nil {
 		return false, ""
 	}
-	if account == nil {
-		slog.Info("gemini.image_size_tier_check", "account_id", int64(0), "tier", tier)
-		return false, ""
-	}
-	supports := account.SupportsGeminiImageSizeTier(tier)
-	slog.Info("gemini.image_size_tier_check", "account_id", account.ID, "tier", tier, "account_tiers", account.GeminiImageSizeTiers(), "supports", supports)
-	if !supports {
+	if !account.SupportsGeminiImageSizeTier(tier) {
 		return true, "gemini_image_size_tier_unsupported"
 	}
 	return false, ""
+}
+
+// GeminiImageSizeExcludedAccountIDs 返回分组内不允许承接该 Gemini 原生尺寸档位的账号 ID。
+// 用于在请求入口把这些账号加入选号排除集，覆盖粘性会话等不会携带完整 Extra 的快捷选号路径。
+func (s *GatewayService) GeminiImageSizeExcludedAccountIDs(ctx context.Context, groupID *int64, requestedModel, tier string) map[int64]struct{} {
+	tier = strings.ToUpper(strings.TrimSpace(tier))
+	if s == nil || groupID == nil || tier == "" {
+		return nil
+	}
+	group := s.schedulingGroupForRequest(ctx, groupID)
+	platform, hasForcePlatform, err := s.resolvePlatform(ctx, groupID, group, requestedModel)
+	if err != nil {
+		return nil
+	}
+	accounts, _, err := s.listSchedulableAccountPtrs(ctx, groupID, platform, hasForcePlatform)
+	if err != nil {
+		return nil
+	}
+	var excluded map[int64]struct{}
+	for _, acc := range accounts {
+		if acc != nil && !acc.SupportsGeminiImageSizeTier(tier) {
+			if excluded == nil {
+				excluded = make(map[int64]struct{})
+			}
+			excluded[acc.ID] = struct{}{}
+		}
+	}
+	return excluded
 }
