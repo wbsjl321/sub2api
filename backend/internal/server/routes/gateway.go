@@ -94,6 +94,21 @@ func RegisterGatewayRoutes(
 	// alternate embedders source-compatible.
 	compositeTarget := compositeTargetPlatformMiddlewareResolved(compositeResolver, h.Gateway, true)
 	compositeGeminiTarget := compositeGeminiTargetPlatformMiddleware(compositeResolver, true)
+	// 2026-12-31：openai 分组（如 AAA生图）里挂了 gemini 平台账号（78ai 原生通道）时，
+	// 允许 /v1beta 原生协议走这些账号：把请求目标平台钉成 gemini，选号/计费都按 gemini 平台走。
+	// 之前这类分组的 /v1beta 一律 400「API key group platform is not gemini」，nano-banana-3
+	// 只能退回 OpenAI chat 通道，generationConfig.imageConfig（8K/4K 档位、aspectRatio）全丢。
+	geminiNativeOpenAIGroupTarget := func(c *gin.Context) {
+		apiKey, ok := middleware.GetAPIKeyFromContext(c)
+		if !ok || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformOpenAI {
+			c.Next()
+			return
+		}
+		if _, resolved := service.ResolvedTargetPlatformFromContext(c.Request.Context()); !resolved {
+			c.Request = c.Request.WithContext(service.WithResolvedTargetPlatform(c.Request.Context(), service.PlatformGemini))
+		}
+		c.Next()
+	}
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
 	requireGroupAnthropic := middleware.RequireGroupAssignment(settingService, middleware.AnthropicErrorWriter)
@@ -438,6 +453,7 @@ func RegisterGatewayRoutes(
 	gemini.Use(opsErrorLogger)
 	gemini.Use(endpointNorm)
 	gemini.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
+	gemini.Use(geminiNativeOpenAIGroupTarget)
 	gemini.Use(capture, ipSharing, ipNotice)
 	gemini.Use(groupModelAllowlist)
 	gemini.Use(rejectConflictingFields)
